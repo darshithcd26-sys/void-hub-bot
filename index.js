@@ -22,24 +22,6 @@ const SCRIPTS = [
         emoji: "🍇",
         desc: "Void Hub · Blox Fruits",
     },
-    {
-        label: "Arsenal",
-        value: "arsenal",
-        emoji: "🔫",
-        desc: "Void Hub · Arsenal",
-    },
-    {
-        label: "Doors",
-        value: "doors",
-        emoji: "🚪",
-        desc: "Void Hub · Doors",
-    },
-    {
-        label: "Pet Simulator 99",
-        value: "ps99",
-        emoji: "🐾",
-        desc: "Void Hub · PS99",
-    },
 ];
 
 const byValue = Object.fromEntries(SCRIPTS.map(s => [s.value, s]));
@@ -82,7 +64,7 @@ async function registerCommands() {
     console.log(`[Void Hub] slash commands registered ${GUILD_ID ? `to guild ${GUILD_ID}` : "globally"}`);
 }
 
-client.once("ready", async () => {
+client.once("clientReady", async () => {
     console.log(`[Void Hub] online as ${client.user.tag}`);
     try {
         await registerCommands();

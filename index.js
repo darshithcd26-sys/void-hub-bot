@@ -12,18 +12,23 @@ const {
     REST,
     Routes,
     SlashCommandBuilder,
-    ActivityType
+    ActivityType,
+    ModalBuilder,
+    TextInputBuilder,
+    TextInputStyle
 } = require("discord.js");
 
 const TOKEN = process.env.TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID || null;
+const PAYMENT_CHANNEL_ID = process.env.PAYMENT_CHANNEL_ID || null;
 
 const EMBER = 0xE8503A;
 const INK = 0x14110F;
 const LIME = 0xA3FF12;
 const KNOX = 0x22C55E;
 const PANDA = 0xF59E0B;
+const BLURPLE = 0x5865F2;
 
 const VERSION = "v1.2.0";
 const FOUNDER = "riely_doodle";
@@ -32,6 +37,11 @@ const WEBSITE_URL = "https://darshithcd26-sys.github.io/reily_doodles.github.io/
 const RAW_URL = "https://raw.githubusercontent.com/darshithcd26-sys/VOID-HUB/refs/heads/main/MAIN";
 const PANDA_LIB_URL = "https://secure.pandauth.com/pv4/lib";
 const PANDA_FALLBACK_URL = "https://ads.pandauth.com/getkey/voidhubofficiallimited";
+
+const UPI_ID = "9535390468@fam";
+const PLAN_PRICE = "₹10";
+const PLAN_DURATION = "2 Days (48 Hours)";
+const PLAN_ACCOUNTS = "3 Accounts (HWID Slots)";
 
 const LOADSTRING =
     'loadstring(game:HttpGet("https://raw.githubusercontent.com/darshithcd26-sys/VOID-HUB/refs/heads/main/MAIN"))()';
@@ -49,28 +59,39 @@ const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
 // Live endpoint health cache
 const endpointHealth = {
-    raw: { ok: null, latency: null, checkedAt: 0 },
-    panda: { ok: null, latency: null, checkedAt: 0 },
+    raw: { ok: null, latency: null, checkedAt: 0, status: 0 },
+    panda: { ok: null, latency: null, checkedAt: 0, status: 0 },
 };
 
 async function probeUrl(url) {
     const t0 = Date.now();
     try {
         const res = await fetch(url, { method: "GET" });
-        return { ok: res.ok, status: res.status, latency: Date.now() - t0, checkedAt: Date.now() };
+        return {
+            ok: res.ok,
+            status: res.status,
+            latency: Date.now() - t0,
+            checkedAt: Date.now(),
+        };
     } catch (e) {
         return { ok: false, status: 0, latency: -1, checkedAt: Date.now() };
     }
 }
 
 async function refreshHealth() {
-    endpointHealth.raw = await probeUrl(RAW_URL);
-    endpointHealth.panda = await probeUrl(PANDA_LIB_URL);
+    const [raw, panda] = await Promise.all([
+        probeUrl(RAW_URL),
+        probeUrl(PANDA_LIB_URL),
+    ]);
+    endpointHealth.raw = raw;
+    endpointHealth.panda = panda;
 }
 
 const commands = [
     new SlashCommandBuilder().setName("script").setDescription("Get the official Blox Fruits script · Beyond the Limits"),
     new SlashCommandBuilder().setName("key").setDescription("How to get your Knox-secured key via Panda Auth"),
+    new SlashCommandBuilder().setName("buy").setDescription("Buy a ₹10 Void Hub key (2 Days · 3 Accounts) via UPI"),
+    new SlashCommandBuilder().setName("payment").setDescription("Submit your UPI UTR / Transaction ID for key verification"),
     new SlashCommandBuilder().setName("status").setDescription("Check live status of script & Panda Auth endpoints"),
     new SlashCommandBuilder().setName("features").setDescription("View Void Hub Blox Fruits features"),
     new SlashCommandBuilder().setName("hitfix").setDescription("Learn about the Dynamic Common Hit engine (241/109)"),
@@ -123,6 +144,26 @@ function linkButtons() {
     );
 }
 
+function paymentButtons() {
+    return new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+            .setLabel("Submit Payment")
+            .setEmoji("🧾")
+            .setStyle(ButtonStyle.Success)
+            .setCustomId("open_payment_modal"),
+        new ButtonBuilder()
+            .setLabel("Join Discord Ticket")
+            .setEmoji("💬")
+            .setStyle(ButtonStyle.Link)
+            .setURL(DISCORD_INVITE),
+        new ButtonBuilder()
+            .setLabel("Website")
+            .setEmoji("🌐")
+            .setStyle(ButtonStyle.Link)
+            .setURL(WEBSITE_URL)
+    );
+}
+
 function menu(customId, placeholder) {
     const select = new StringSelectMenuBuilder()
         .setCustomId(customId)
@@ -136,6 +177,40 @@ function menu(customId, placeholder) {
             }))
         );
     return new ActionRowBuilder().addComponents(select);
+}
+
+function buildPaymentModal() {
+    const modal = new ModalBuilder()
+        .setCustomId("payment_modal")
+        .setTitle("Submit UPI Payment Proof");
+
+    const utr = new TextInputBuilder()
+        .setCustomId("utr")
+        .setLabel("UTR / Transaction ID")
+        .setStyle(TextInputStyle.Short)
+        .setPlaceholder("Paste your UPI UTR / Txn ID")
+        .setRequired(true);
+
+    const plan = new TextInputBuilder()
+        .setCustomId("plan")
+        .setLabel("Plan")
+        .setStyle(TextInputStyle.Short)
+        .setValue(`${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS}`)
+        .setRequired(true);
+
+    const roblox = new TextInputBuilder()
+        .setCustomId("roblox")
+        .setLabel("Roblox Username(s) / Note")
+        .setStyle(TextInputStyle.Paragraph)
+        .setPlaceholder("Up to 3 accounts / usernames")
+        .setRequired(false);
+
+    modal.addComponents(
+        new ActionRowBuilder().addComponents(utr),
+        new ActionRowBuilder().addComponents(plan),
+        new ActionRowBuilder().addComponents(roblox)
+    );
+    return modal;
 }
 
 async function registerCommands() {
@@ -157,12 +232,17 @@ client.once("clientReady", async () => {
         console.error("[Void Hub] command registration failed:", e);
     }
 
-    await refreshHealth();
+    await refreshHealth().catch(() => {});
     setInterval(() => refreshHealth().catch(() => {}), 5 * 60 * 1000);
 });
 
 client.on("interactionCreate", async (interaction) => {
     try {
+        // Button to open payment modal
+        if (interaction.isButton() && interaction.customId === "open_payment_modal") {
+            return interaction.showModal(buildPaymentModal());
+        }
+
         if (interaction.isChatInputCommand()) {
             if (!checkCooldown(interaction.user.id)) {
                 return interaction.reply({
@@ -188,11 +268,49 @@ client.on("interactionCreate", async (interaction) => {
                     embeds: [
                         baseEmbed(
                             "🔑 Void Hub · Panda Auth Key Flow",
-                            "Pick a script below to see the step-by-step **Panda Authentication (PUSL-V4)** + **Knox Security** key flow."
+                            "Pick a script below to see the step-by-step **Panda Authentication (PUSL-V4)** + **Knox Security** key flow.\n\nNeed a paid key? Run `/buy` for the ₹10 · 2 Days · 3 Accounts UPI plan."
                         ),
                     ],
                     components: [menu("pick_key", "🔑 Select a script...")],
                 });
+            }
+
+            if (interaction.commandName === "buy") {
+                const embed = new EmbedBuilder()
+                    .setColor(LIME)
+                    .setTitle("💳 Void Hub · Paid Key Plan")
+                    .setDescription(
+                        "**Get a Knox-Secured Key via UPI**\n\n" +
+                        `**UPI ID:** \`${UPI_ID}\`\n` +
+                        `**Amount:** ${PLAN_PRICE}\n` +
+                        `**Duration:** ${PLAN_DURATION}\n` +
+                        `**Accounts Allowed:** ${PLAN_ACCOUNTS}\n\n` +
+                        "**Benefits Included:**\n" +
+                        "• Full Blox Fruits Hub + Dynamic Common Hit (`241` / `109`)\n" +
+                        "• Panda Auth PUSL-V4 + Knox Security HWID lock\n" +
+                        "• Fruit Sniper + Auto Store\n" +
+                        "• Raid / Dungeon / Boss Combat tools\n" +
+                        "• Priority Support + Early Updates\n" +
+                        "• Leaked Key Replacement (once via ticket)\n\n" +
+                        "**How to Order:**\n" +
+                        "1. Pay **₹10** to `9535390468@fam` via GPay / PhonePe / Paytm\n" +
+                        "2. Click **Submit Payment** below or run `/payment`\n" +
+                        "3. Enter your **UTR / Transaction ID** + up to 3 Roblox usernames\n" +
+                        "4. Founder **riely_doodle** verifies and issues your 2-Day key\n\n" +
+                        "⚠️ UPI payments are manually verified via ticket."
+                    )
+                    .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` })
+                    .setTimestamp();
+
+                return interaction.reply({
+                    embeds: [embed],
+                    components: [paymentButtons()],
+                    ephemeral: true,
+                });
+            }
+
+            if (interaction.commandName === "payment") {
+                return interaction.showModal(buildPaymentModal());
             }
 
             if (interaction.commandName === "status") {
@@ -221,6 +339,11 @@ client.on("interactionCreate", async (interaction) => {
                             name: "🛡 Security Layer",
                             value: "Knox Security · HWID Locked · Encrypted Validation",
                             inline: false,
+                        },
+                        {
+                            name: "💳 Paid Plan",
+                            value: `${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS} — UPI: \`${UPI_ID}\``,
+                            inline: false,
                         }
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` })
@@ -239,7 +362,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setDescription("Exclusive to **Blox Fruits** — clean, fast, and lag-free.")
                     .addFields(
                         { name: "🌾 Farming", value: "Level Farm (Nearest), Auto Quest via MobDatabase, Chest Farm", inline: true },
-                        { name: "⚔ Combat", value: "Dynamic Common Hit Engine, RE/RegisterAttack (1, 4), Auto Buso / Ken", inline: true },
+                        { name: "⚔ Combat", value: "Dynamic Common Hit Engine (241/109), RE/RegisterAttack (1, 4), Auto Buso / Ken", inline: true },
                         { name: "🍇 Fruits", value: "Fruit ESP, Fruit Sniper, Auto Store", inline: true },
                         { name: "👁 Visuals", value: "Player ESP, Enemy ESP, Chest ESP, Fullbright", inline: true },
                         { name: "🌊 Teleport", value: "All Islands, WalkSpeed, Instant TP", inline: true },
@@ -290,6 +413,7 @@ client.on("interactionCreate", async (interaction) => {
                     .addFields(
                         { name: "🔐 Panda Auth Flow", value: "Load script → Panda Auth link appears → complete verification → key issued", inline: false },
                         { name: "🛡 Knox Security", value: "HWID locking · Encrypted key validation · Anti-tamper · Real-time revocation of leaked keys", inline: false },
+                        { name: "💳 Paid Plan", value: `${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS} — UPI: \`${UPI_ID}\``, inline: false },
                         { name: "⚠️ Avoid Fake Scripts", value: `Only use the official MAIN endpoint or the Discord: ${DISCORD_INVITE}`, inline: false }
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Secured by Knox Security` })
@@ -308,7 +432,8 @@ client.on("interactionCreate", async (interaction) => {
                         "• Updated 6-argument hit packet + 8-char token sync\n" +
                         "• `RE/RegisterAttack(1, 4)` + `RE/RegisterHit` fallback\n" +
                         "• Removed truncated Base64 watermark block\n" +
-                        "• Added Panda Auth PUSL-V4 + Knox Security messaging\n\n" +
+                        "• Added Panda Auth PUSL-V4 + Knox Security messaging\n" +
+                        "• Added ₹10 · 2 Days · 3 Accounts UPI payment flow\n\n" +
                         "**v1.1.1**\n" +
                         "• Stabilized MobDatabase quest flow and ESP\n\n" +
                         "**v1.0.0**\n" +
@@ -329,7 +454,8 @@ client.on("interactionCreate", async (interaction) => {
                         `**Version:** ${VERSION}\n` +
                         `**Security:** Knox Security + Panda Authentication\n` +
                         `**Community:** [discord.gg/EhMmF5Yafe](${DISCORD_INVITE})\n` +
-                        `**Website:** [Void Hub](${WEBSITE_URL})`
+                        `**Website:** [Void Hub](${WEBSITE_URL})\n` +
+                        `**Paid Plan:** ${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS}`
                     )
                     .setFooter({ text: "Void Hub · Beyond the Limits" })
                     .setTimestamp();
@@ -355,6 +481,8 @@ client.on("interactionCreate", async (interaction) => {
                     .setDescription(
                         "`/script` — Get the Blox Fruits loadstring\n" +
                         "`/key` — Panda Auth key instructions\n" +
+                        "`/buy` — Buy ₹10 key (2 Days · 3 Accounts) via UPI\n" +
+                        "`/payment` — Submit UPI UTR / Transaction ID\n" +
                         "`/status` — Live endpoint health\n" +
                         "`/features` — Blox Fruits module list\n" +
                         "`/hitfix` — Dynamic Common Hit (241/109) info\n" +
@@ -368,6 +496,61 @@ client.on("interactionCreate", async (interaction) => {
 
                 return interaction.reply({ embeds: [embed], components: [linkButtons()] });
             }
+        }
+
+        if (interaction.isModalSubmit() && interaction.customId === "payment_modal") {
+            const utr = interaction.fields.getTextInputValue("utr");
+            const plan = interaction.fields.getTextInputValue("plan");
+            const roblox = interaction.fields.getTextInputValue("roblox") || "None";
+
+            const embed = new EmbedBuilder()
+                .setColor(PANDA)
+                .setTitle("🧾 New Key Payment Submission")
+                .addFields(
+                    { name: "User", value: `<@${interaction.user.id}> (\`${interaction.user.tag}\`)`, inline: true },
+                    { name: "Plan", value: plan, inline: true },
+                    { name: "UTR / Txn ID", value: `\`${utr}\``, inline: false },
+                    { name: "Roblox Username(s) / Note", value: roblox, inline: false },
+                    { name: "Paid To UPI", value: `\`${UPI_ID}\``, inline: true },
+                    { name: "Amount", value: PLAN_PRICE, inline: true },
+                    { name: "Duration", value: PLAN_DURATION, inline: true },
+                    { name: "Accounts", value: PLAN_ACCOUNTS, inline: true },
+                    { name: "Status", value: "⏳ Pending Admin Verification", inline: false }
+                )
+                .setFooter({ text: "Void Hub · Verify screenshot in Discord ticket" })
+                .setTimestamp();
+
+            let sentToVerify = false;
+
+            if (PAYMENT_CHANNEL_ID && interaction.guild) {
+                const ch = interaction.guild.channels.cache.get(PAYMENT_CHANNEL_ID)
+                    || await interaction.guild.channels.fetch(PAYMENT_CHANNEL_ID).catch(() => null);
+                if (ch && ch.isTextBased()) {
+                    await ch.send({ embeds: [embed] }).catch(() => {});
+                    sentToVerify = true;
+                }
+            }
+
+            if (!sentToVerify && interaction.guild) {
+                const verifyChannel = interaction.guild.channels.cache.find(
+                    (c) => c.name === "payment-verify" && c.isTextBased()
+                );
+                if (verifyChannel) {
+                    await verifyChannel.send({ embeds: [embed] }).catch(() => {});
+                    sentToVerify = true;
+                }
+            }
+
+            return interaction.reply({
+                content:
+                    `✅ Payment submitted!\n` +
+                    `**Plan:** ${plan}\n` +
+                    `**UTR:** \`${utr}\`\n` +
+                    (sentToVerify
+                        ? "Our admins will verify your payment in **#payment-verify** and issue your 3-account key shortly."
+                        : `Admins could not auto-post to #payment-verify. Please paste this UTR in a ticket at ${DISCORD_INVITE}`),
+                ephemeral: true,
+            });
         }
 
         if (interaction.isStringSelectMenu()) {
@@ -385,7 +568,8 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "🔗 Raw Endpoint", value: RAW_URL, inline: false },
                         { name: "🔑 Key System", value: "Panda Authentication (PUSL-V4) + Knox Security", inline: true },
                         { name: "🏆 Founder", value: `\`${FOUNDER}\``, inline: true },
-                        { name: "📌 Version", value: `${VERSION} · Dynamic Common Hit Fix`, inline: true }
+                        { name: "📌 Version", value: `${VERSION} · Dynamic Common Hit Fix`, inline: true },
+                        { name: "💳 Paid Key", value: `${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS} — use \`/buy\``, inline: false }
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Beyond the Limits` })
                     .setTimestamp();
@@ -408,7 +592,8 @@ client.on("interactionCreate", async (interaction) => {
                         "The script automatically generates a **Panda Authentication** link.\n\n" +
                         "**Step 3 — Click Get Key & complete verification**\n" +
                         "Your key is issued and validated by **Knox Security** (HWID locked).\n\n" +
-                        "**Step 4 — Paste the key & unlock Void Hub**"
+                        "**Step 4 — Paste the key & unlock Void Hub**\n\n" +
+                        `💳 **Want 2 Days + 3 Accounts?** Pay **${PLAN_PRICE}** to \`${UPI_ID}\` and run \`/payment\`.`
                     )
                     .addFields(
                         { name: "🔐 Panda Auth Fallback", value: PANDA_FALLBACK_URL, inline: false },
@@ -435,7 +620,7 @@ client.on("interactionCreate", async (interaction) => {
 if (process.env.PORT) {
     http.createServer((req, res) => {
         res.writeHead(200, { "Content-Type": "text/plain" });
-        res.end(`Void Hub bot alive · ${VERSION} · Knox Security / Panda Auth`);
+        res.end(`Void Hub bot alive · ${VERSION} · Knox Security / Panda Auth · UPI ${UPI_ID}`);
     }).listen(process.env.PORT, "0.0.0.0", () => {
         console.log(`[Void Hub] HTTP health server on port ${process.env.PORT}`);
     });

@@ -1,4 +1,4 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v1.2.0
+// index.js — Void Hub Discord Bot · Beyond the Limits · v1.3.0 (Silver / Gold / Platinum)
 require("dotenv").config();
 const http = require("http");
 const {
@@ -21,14 +21,16 @@ const {
 const TOKEN = process.env.TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID || null;
-const PAYMENT_CHANNEL_ID = process.env.PAYMENT_CHANNEL_ID || null;
+const PAYMENT_CHANNEL_ID = process.env.PAYMENT_CHANNEL_ID || "1586951241294946365";
 
 const EMBER = 0xE8503A;
 const INK = 0x14110F;
 const LIME = 0xA3FF12;
 const KNOX = 0x22C55E;
 const PANDA = 0xF59E0B;
-const BLURPLE = 0x5865F2;
+const SILVER = 0xC0C0C0;
+const GOLD = 0xFFD700;
+const PLATINUM = 0x67E8F9;
 
 const VERSION = "v1.2.0";
 const FOUNDER = "riely_doodle";
@@ -39,12 +41,69 @@ const PANDA_LIB_URL = "https://secure.pandauth.com/pv4/lib";
 const PANDA_FALLBACK_URL = "https://ads.pandauth.com/getkey/voidhubofficiallimited";
 
 const UPI_ID = "9535390468@fam";
-const PLAN_PRICE = "₹10";
-const PLAN_DURATION = "2 Days (48 Hours)";
-const PLAN_ACCOUNTS = "3 Accounts (HWID Slots)";
 
 const LOADSTRING =
     'loadstring(game:HttpGet("https://raw.githubusercontent.com/darshithcd26-sys/VOID-HUB/refs/heads/main/MAIN"))()';
+
+const PLANS = {
+    silver: {
+        id: "silver",
+        name: "Silver",
+        emoji: "🥈",
+        color: SILVER,
+        price: "₹10",
+        amount: 10,
+        duration: "2 Days (48 Hours)",
+        days: "2 Days",
+        accounts: "3 Accounts (HWID Slots)",
+        summary: "₹10 · 2 Days · 3 Accounts",
+        perks: [
+            "Full Blox Fruits Hub",
+            "Dynamic Common Hit Engine (241 / 109)",
+            "Panda Auth PUSL-V4 + Knox HWID Lock",
+            "Fruit Sniper + Auto Store",
+            "Standard Support"
+        ]
+    },
+    gold: {
+        id: "gold",
+        name: "Gold",
+        emoji: "🥇",
+        color: GOLD,
+        price: "₹30",
+        amount: 30,
+        duration: "7 Days (1 Week)",
+        days: "7 Days",
+        accounts: "5 Accounts (HWID Slots)",
+        summary: "₹30 · 7 Days · 5 Accounts",
+        perks: [
+            "Everything in Silver",
+            "7 Days Full Access",
+            "5 HWID Account Slots",
+            "Raid / Dungeon / Boss Combat Tools",
+            "Early Updates + Priority Support"
+        ]
+    },
+    platinum: {
+        id: "platinum",
+        name: "Platinum",
+        emoji: "💎",
+        color: PLATINUM,
+        price: "₹100",
+        amount: 100,
+        duration: "3 Weeks (21 Days)",
+        days: "3 Weeks",
+        accounts: "10 Accounts (HWID Slots)",
+        summary: "₹100 · 3 Weeks · 10 Accounts",
+        perks: [
+            "Everything in Gold",
+            "3 Weeks Full Access (21 Days)",
+            "10 HWID Account Slots",
+            "VIP Priority Support + Early Builds",
+            "Leaked Key Replacement (Once via Ticket)"
+        ]
+    }
+};
 
 const SCRIPTS = [
     {
@@ -57,7 +116,6 @@ const SCRIPTS = [
 
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
-// Live endpoint health cache
 const endpointHealth = {
     raw: { ok: null, latency: null, checkedAt: 0, status: 0 },
     panda: { ok: null, latency: null, checkedAt: 0, status: 0 },
@@ -90,7 +148,7 @@ async function refreshHealth() {
 const commands = [
     new SlashCommandBuilder().setName("script").setDescription("Get the official Blox Fruits script · Beyond the Limits"),
     new SlashCommandBuilder().setName("key").setDescription("How to get your Knox-secured key via Panda Auth"),
-    new SlashCommandBuilder().setName("buy").setDescription("Buy a ₹10 Void Hub key (2 Days · 3 Accounts) via UPI"),
+    new SlashCommandBuilder().setName("buy").setDescription("View Silver / Gold / Platinum key plans and pay via UPI"),
     new SlashCommandBuilder().setName("payment").setDescription("Submit your UPI UTR / Transaction ID for key verification"),
     new SlashCommandBuilder().setName("status").setDescription("Check live status of script & Panda Auth endpoints"),
     new SlashCommandBuilder().setName("features").setDescription("View Void Hub Blox Fruits features"),
@@ -144,24 +202,53 @@ function linkButtons() {
     );
 }
 
-function paymentButtons() {
-    return new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-            .setLabel("Submit Payment")
-            .setEmoji("🧾")
-            .setStyle(ButtonStyle.Success)
-            .setCustomId("open_payment_modal"),
-        new ButtonBuilder()
-            .setLabel("Join Discord Ticket")
-            .setEmoji("💬")
-            .setStyle(ButtonStyle.Link)
-            .setURL(DISCORD_INVITE),
-        new ButtonBuilder()
-            .setLabel("Website")
-            .setEmoji("🌐")
-            .setStyle(ButtonStyle.Link)
-            .setURL(WEBSITE_URL)
-    );
+function planButtons() {
+    return [
+        new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setLabel("Silver · ₹10")
+                .setEmoji("🥈")
+                .setStyle(ButtonStyle.Secondary)
+                .setCustomId("pay_modal:silver"),
+            new ButtonBuilder()
+                .setLabel("Gold · ₹30")
+                .setEmoji("🥇")
+                .setStyle(ButtonStyle.Primary)
+                .setCustomId("pay_modal:gold"),
+            new ButtonBuilder()
+                .setLabel("Platinum · ₹100")
+                .setEmoji("💎")
+                .setStyle(ButtonStyle.Success)
+                .setCustomId("pay_modal:platinum")
+        ),
+        new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+                .setLabel("Join Discord Ticket")
+                .setEmoji("💬")
+                .setStyle(ButtonStyle.Link)
+                .setURL(DISCORD_INVITE),
+            new ButtonBuilder()
+                .setLabel("Website")
+                .setEmoji("🌐")
+                .setStyle(ButtonStyle.Link)
+                .setURL(WEBSITE_URL)
+        )
+    ];
+}
+
+function paymentPlanSelect() {
+    const select = new StringSelectMenuBuilder()
+        .setCustomId("pick_payment_plan")
+        .setPlaceholder("💳 Select a plan to submit payment proof...")
+        .addOptions(
+            Object.values(PLANS).map((p) => ({
+                label: `${p.name} — ${p.price} · ${p.days}`,
+                value: p.id,
+                description: `${p.accounts} · ${p.perks[0]}`,
+                emoji: p.emoji,
+            }))
+        );
+    return new ActionRowBuilder().addComponents(select);
 }
 
 function menu(customId, placeholder) {
@@ -179,10 +266,10 @@ function menu(customId, placeholder) {
     return new ActionRowBuilder().addComponents(select);
 }
 
-function buildPaymentModal() {
+function buildPaymentModal(plan) {
     const modal = new ModalBuilder()
-        .setCustomId("payment_modal")
-        .setTitle("Submit UPI Payment Proof");
+        .setCustomId(`payment_modal:${plan.id}`)
+        .setTitle(`${plan.emoji} ${plan.name} Plan · ${plan.price} Payment Proof`);
 
     const utr = new TextInputBuilder()
         .setCustomId("utr")
@@ -191,26 +278,68 @@ function buildPaymentModal() {
         .setPlaceholder("Paste your UPI UTR / Txn ID")
         .setRequired(true);
 
-    const plan = new TextInputBuilder()
+    const planField = new TextInputBuilder()
         .setCustomId("plan")
-        .setLabel("Plan")
+        .setLabel("Selected Plan")
         .setStyle(TextInputStyle.Short)
-        .setValue(`${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS}`)
+        .setValue(`${plan.name} · ${plan.price} · ${plan.duration} · ${plan.accounts}`)
         .setRequired(true);
 
     const roblox = new TextInputBuilder()
         .setCustomId("roblox")
-        .setLabel("Roblox Username(s) / Note")
+        .setLabel(`Roblox Username(s) (${plan.accounts})`)
         .setStyle(TextInputStyle.Paragraph)
-        .setPlaceholder("Up to 3 accounts / usernames")
+        .setPlaceholder("List your Roblox usernames / HWID accounts")
         .setRequired(false);
 
     modal.addComponents(
         new ActionRowBuilder().addComponents(utr),
-        new ActionRowBuilder().addComponents(plan),
+        new ActionRowBuilder().addComponents(planField),
         new ActionRowBuilder().addComponents(roblox)
     );
     return modal;
+}
+
+function buildPlansEmbed() {
+    const embed = new EmbedBuilder()
+        .setColor(LIME)
+        .setTitle("💳 Void Hub · Key Plans (UPI)")
+        .setDescription(
+            `Pay via UPI to **\`${UPI_ID}\`** and submit your UTR + screenshot.\n` +
+            `Founder **${FOUNDER}** verifies and issues your **Knox-Secured** key.`
+        )
+        .addFields(
+            {
+                name: `🥈 Silver — ${PLANS.silver.price} · ${PLANS.silver.days}`,
+                value: `**Accounts:** ${PLANS.silver.accounts}\n` +
+                    PLANS.silver.perks.map((x) => `• ${x}`).join("\n"),
+                inline: false,
+            },
+            {
+                name: `🥇 Gold — ${PLANS.gold.price} · ${PLANS.gold.days}`,
+                value: `**Accounts:** ${PLANS.gold.accounts}\n` +
+                    PLANS.gold.perks.map((x) => `• ${x}`).join("\n"),
+                inline: false,
+            },
+            {
+                name: `💎 Platinum — ${PLANS.platinum.price} · ${PLANS.platinum.days}`,
+                value: `**Accounts:** ${PLANS.platinum.accounts}\n` +
+                    PLANS.platinum.perks.map((x) => `• ${x}`).join("\n"),
+                inline: false,
+            },
+            {
+                name: "📌 How to Order",
+                value:
+                    "1. Pay the exact plan amount to `9535390468@fam`\n" +
+                    "2. Click the matching plan button below\n" +
+                    "3. Enter your **UTR / Txn ID** + Roblox username(s)\n" +
+                    "4. Wait for admin verification in **#payment-verify**",
+                inline: false,
+            }
+        )
+        .setFooter({ text: `Void Hub ${VERSION} · UPI: ${UPI_ID} · Founder: ${FOUNDER}` })
+        .setTimestamp();
+    return embed;
 }
 
 async function registerCommands() {
@@ -224,7 +353,9 @@ async function registerCommands() {
 
 client.once("clientReady", async () => {
     console.log(`[Void Hub] online as ${client.user.tag} (${VERSION})`);
-    client.user.setActivity(`Blox Fruits · Void Hub ${VERSION}`, { type: ActivityType.Watching });
+    client.user.setActivity(`Blox Fruits · Void Hub ${VERSION} · Silver/Gold/Platinum`, {
+        type: ActivityType.Watching,
+    });
 
     try {
         await registerCommands();
@@ -238,9 +369,14 @@ client.once("clientReady", async () => {
 
 client.on("interactionCreate", async (interaction) => {
     try {
-        // Button to open payment modal
-        if (interaction.isButton() && interaction.customId === "open_payment_modal") {
-            return interaction.showModal(buildPaymentModal());
+        // Plan buttons -> open prefilled payment modal
+        if (interaction.isButton() && interaction.customId.startsWith("pay_modal:")) {
+            const planId = interaction.customId.split(":")[1];
+            const plan = PLANS[planId];
+            if (!plan) {
+                return interaction.reply({ content: "❌ Unknown plan.", ephemeral: true });
+            }
+            return interaction.showModal(buildPaymentModal(plan));
         }
 
         if (interaction.isChatInputCommand()) {
@@ -256,7 +392,7 @@ client.on("interactionCreate", async (interaction) => {
                     embeds: [
                         baseEmbed(
                             "⚡ Void Hub · Script",
-                            `Pick a script from the dropdown below.\n**Founder:** \`${FOUNDER}\`\n**Security:** Knox Security + Panda Auth\n**Beyond the Limits.**`
+                            `Pick a script from the dropdown below.\n**Founder:** \`${FOUNDER}\`\n**Security:** Knox Security + Panda Auth\n**Plans:** Silver ₹10 · Gold ₹30 · Platinum ₹100\n**Beyond the Limits.**`
                         ),
                     ],
                     components: [menu("pick_script", "⚡ Select a script...")],
@@ -268,7 +404,7 @@ client.on("interactionCreate", async (interaction) => {
                     embeds: [
                         baseEmbed(
                             "🔑 Void Hub · Panda Auth Key Flow",
-                            "Pick a script below to see the step-by-step **Panda Authentication (PUSL-V4)** + **Knox Security** key flow.\n\nNeed a paid key? Run `/buy` for the ₹10 · 2 Days · 3 Accounts UPI plan."
+                            "Pick a script below to see the step-by-step **Panda Authentication (PUSL-V4)** + **Knox Security** key flow.\n\nWant 2–21 days access? Run `/buy` for Silver, Gold, or Platinum plans."
                         ),
                     ],
                     components: [menu("pick_key", "🔑 Select a script...")],
@@ -276,41 +412,24 @@ client.on("interactionCreate", async (interaction) => {
             }
 
             if (interaction.commandName === "buy") {
-                const embed = new EmbedBuilder()
-                    .setColor(LIME)
-                    .setTitle("💳 Void Hub · Paid Key Plan")
-                    .setDescription(
-                        "**Get a Knox-Secured Key via UPI**\n\n" +
-                        `**UPI ID:** \`${UPI_ID}\`\n` +
-                        `**Amount:** ${PLAN_PRICE}\n` +
-                        `**Duration:** ${PLAN_DURATION}\n` +
-                        `**Accounts Allowed:** ${PLAN_ACCOUNTS}\n\n` +
-                        "**Benefits Included:**\n" +
-                        "• Full Blox Fruits Hub + Dynamic Common Hit (`241` / `109`)\n" +
-                        "• Panda Auth PUSL-V4 + Knox Security HWID lock\n" +
-                        "• Fruit Sniper + Auto Store\n" +
-                        "• Raid / Dungeon / Boss Combat tools\n" +
-                        "• Priority Support + Early Updates\n" +
-                        "• Leaked Key Replacement (once via ticket)\n\n" +
-                        "**How to Order:**\n" +
-                        "1. Pay **₹10** to `9535390468@fam` via GPay / PhonePe / Paytm\n" +
-                        "2. Click **Submit Payment** below or run `/payment`\n" +
-                        "3. Enter your **UTR / Transaction ID** + up to 3 Roblox usernames\n" +
-                        "4. Founder **riely_doodle** verifies and issues your 2-Day key\n\n" +
-                        "⚠️ UPI payments are manually verified via ticket."
-                    )
-                    .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` })
-                    .setTimestamp();
-
                 return interaction.reply({
-                    embeds: [embed],
-                    components: [paymentButtons()],
+                    embeds: [buildPlansEmbed()],
+                    components: planButtons(),
                     ephemeral: true,
                 });
             }
 
             if (interaction.commandName === "payment") {
-                return interaction.showModal(buildPaymentModal());
+                return interaction.reply({
+                    embeds: [
+                        baseEmbed(
+                            "🧾 Void Hub · Submit Payment",
+                            `Select the plan you paid for below, then enter your **UTR / Transaction ID**.\n\n**UPI ID:** \`${UPI_ID}\``
+                        ),
+                    ],
+                    components: [paymentPlanSelect()],
+                    ephemeral: true,
+                });
             }
 
             if (interaction.commandName === "status") {
@@ -341,8 +460,12 @@ client.on("interactionCreate", async (interaction) => {
                             inline: false,
                         },
                         {
-                            name: "💳 Paid Plan",
-                            value: `${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS} — UPI: \`${UPI_ID}\``,
+                            name: "💳 Plans",
+                            value:
+                                `🥈 Silver: ${PLANS.silver.summary}\n` +
+                                `🥇 Gold: ${PLANS.gold.summary}\n` +
+                                `💎 Platinum: ${PLANS.platinum.summary}\n` +
+                                `**UPI:** \`${UPI_ID}\``,
                             inline: false,
                         }
                     )
@@ -413,7 +536,7 @@ client.on("interactionCreate", async (interaction) => {
                     .addFields(
                         { name: "🔐 Panda Auth Flow", value: "Load script → Panda Auth link appears → complete verification → key issued", inline: false },
                         { name: "🛡 Knox Security", value: "HWID locking · Encrypted key validation · Anti-tamper · Real-time revocation of leaked keys", inline: false },
-                        { name: "💳 Paid Plan", value: `${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS} — UPI: \`${UPI_ID}\``, inline: false },
+                        { name: "💳 Plans", value: `🥈 Silver ${PLANS.silver.summary}\n🥇 Gold ${PLANS.gold.summary}\n💎 Platinum ${PLANS.platinum.summary}`, inline: false },
                         { name: "⚠️ Avoid Fake Scripts", value: `Only use the official MAIN endpoint or the Discord: ${DISCORD_INVITE}`, inline: false }
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Secured by Knox Security` })
@@ -427,15 +550,15 @@ client.on("interactionCreate", async (interaction) => {
                     .setColor(EMBER)
                     .setTitle(`📜 Void Hub Changelog · ${VERSION}`)
                     .setDescription(
+                        "**v1.3.0 — Silver / Gold / Platinum Plans + Payment Verify**\n" +
+                        "• Added ₹10 Silver (2 Days · 3 Accounts)\n" +
+                        "• Added ₹30 Gold (7 Days · 5 Accounts)\n" +
+                        "• Added ₹100 Platinum (3 Weeks · 10 Accounts)\n" +
+                        "• Auto payment verify channel: `1586951241294946365`\n\n" +
                         "**v1.2.0 — Dynamic Common Hit Engine**\n" +
-                        "• Added rotating `ReplicatedStorage.Common` (`241` / `109`) capture via `__namecall`\n" +
-                        "• Updated 6-argument hit packet + 8-char token sync\n" +
-                        "• `RE/RegisterAttack(1, 4)` + `RE/RegisterHit` fallback\n" +
-                        "• Removed truncated Base64 watermark block\n" +
-                        "• Added Panda Auth PUSL-V4 + Knox Security messaging\n" +
-                        "• Added ₹10 · 2 Days · 3 Accounts UPI payment flow\n\n" +
-                        "**v1.1.1**\n" +
-                        "• Stabilized MobDatabase quest flow and ESP\n\n" +
+                        "• Rotating `ReplicatedStorage.Common` (`241` / `109`) capture via `__namecall`\n" +
+                        "• 6-argument hit packet + 8-char token sync\n" +
+                        "• `RE/RegisterAttack(1, 4)` + `RE/RegisterHit` fallback\n\n" +
                         "**v1.0.0**\n" +
                         "• Initial Blox Fruits release by riely_doodle"
                     )
@@ -455,7 +578,7 @@ client.on("interactionCreate", async (interaction) => {
                         `**Security:** Knox Security + Panda Authentication\n` +
                         `**Community:** [discord.gg/EhMmF5Yafe](${DISCORD_INVITE})\n` +
                         `**Website:** [Void Hub](${WEBSITE_URL})\n` +
-                        `**Paid Plan:** ${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS}`
+                        `**Plans:** Silver ₹10 · Gold ₹30 · Platinum ₹100`
                     )
                     .setFooter({ text: "Void Hub · Beyond the Limits" })
                     .setTimestamp();
@@ -467,7 +590,7 @@ client.on("interactionCreate", async (interaction) => {
                 const embed = new EmbedBuilder()
                     .setColor(EMBER)
                     .setTitle("🌐 Void Hub Official Website")
-                    .setDescription(`Visit the site for keys, features, security, and credits:\n**${WEBSITE_URL}**`)
+                    .setDescription(`Visit the site for keys, plans, features, security, and credits:\n**${WEBSITE_URL}**`)
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` })
                     .setTimestamp();
 
@@ -481,7 +604,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setDescription(
                         "`/script` — Get the Blox Fruits loadstring\n" +
                         "`/key` — Panda Auth key instructions\n" +
-                        "`/buy` — Buy ₹10 key (2 Days · 3 Accounts) via UPI\n" +
+                        "`/buy` — View Silver / Gold / Platinum UPI plans\n" +
                         "`/payment` — Submit UPI UTR / Transaction ID\n" +
                         "`/status` — Live endpoint health\n" +
                         "`/features` — Blox Fruits module list\n" +
@@ -498,30 +621,43 @@ client.on("interactionCreate", async (interaction) => {
             }
         }
 
-        if (interaction.isModalSubmit() && interaction.customId === "payment_modal") {
+        // Select menu from /payment -> open modal for chosen plan
+        if (interaction.isStringSelectMenu() && interaction.customId === "pick_payment_plan") {
+            const plan = PLANS[interaction.values[0]];
+            if (!plan) {
+                return interaction.reply({ content: "❌ Unknown plan.", ephemeral: true });
+            }
+            return interaction.showModal(buildPaymentModal(plan));
+        }
+
+        // Modal submission for any plan
+        if (interaction.isModalSubmit() && interaction.customId.startsWith("payment_modal:")) {
+            const planId = interaction.customId.split(":")[1];
+            const plan = PLANS[planId] || PLANS.silver;
             const utr = interaction.fields.getTextInputValue("utr");
-            const plan = interaction.fields.getTextInputValue("plan");
+            const planText = interaction.fields.getTextInputValue("plan");
             const roblox = interaction.fields.getTextInputValue("roblox") || "None";
 
             const embed = new EmbedBuilder()
-                .setColor(PANDA)
-                .setTitle("🧾 New Key Payment Submission")
+                .setColor(plan.color)
+                .setTitle(`${plan.emoji} New ${plan.name} Payment Submission`)
                 .addFields(
                     { name: "User", value: `<@${interaction.user.id}> (\`${interaction.user.tag}\`)`, inline: true },
-                    { name: "Plan", value: plan, inline: true },
+                    { name: "Plan", value: planText, inline: true },
+                    { name: "Price", value: plan.price, inline: true },
+                    { name: "Duration", value: plan.duration, inline: true },
+                    { name: "Accounts Allowed", value: plan.accounts, inline: true },
                     { name: "UTR / Txn ID", value: `\`${utr}\``, inline: false },
                     { name: "Roblox Username(s) / Note", value: roblox, inline: false },
                     { name: "Paid To UPI", value: `\`${UPI_ID}\``, inline: true },
-                    { name: "Amount", value: PLAN_PRICE, inline: true },
-                    { name: "Duration", value: PLAN_DURATION, inline: true },
-                    { name: "Accounts", value: PLAN_ACCOUNTS, inline: true },
-                    { name: "Status", value: "⏳ Pending Admin Verification", inline: false }
+                    { name: "Status", value: "⏳ Pending Admin Verification", inline: true }
                 )
-                .setFooter({ text: "Void Hub · Verify screenshot in Discord ticket" })
+                .setFooter({ text: `Void Hub ${VERSION} · Verify UTR + screenshot` })
                 .setTimestamp();
 
             let sentToVerify = false;
 
+            // 1) Explicit channel ID from .env or default 1586951241294946365
             if (PAYMENT_CHANNEL_ID && interaction.guild) {
                 const ch = interaction.guild.channels.cache.get(PAYMENT_CHANNEL_ID)
                     || await interaction.guild.channels.fetch(PAYMENT_CHANNEL_ID).catch(() => null);
@@ -531,6 +667,7 @@ client.on("interactionCreate", async (interaction) => {
                 }
             }
 
+            // 2) Fallback: channel named payment-verify
             if (!sentToVerify && interaction.guild) {
                 const verifyChannel = interaction.guild.channels.cache.find(
                     (c) => c.name === "payment-verify" && c.isTextBased()
@@ -543,12 +680,12 @@ client.on("interactionCreate", async (interaction) => {
 
             return interaction.reply({
                 content:
-                    `✅ Payment submitted!\n` +
-                    `**Plan:** ${plan}\n` +
+                    `✅ **${plan.name} payment submitted!**\n` +
+                    `**Plan:** ${plan.name} · ${plan.price} · ${plan.duration} · ${plan.accounts}\n` +
                     `**UTR:** \`${utr}\`\n` +
                     (sentToVerify
-                        ? "Our admins will verify your payment in **#payment-verify** and issue your 3-account key shortly."
-                        : `Admins could not auto-post to #payment-verify. Please paste this UTR in a ticket at ${DISCORD_INVITE}`),
+                        ? "Your submission was sent to **#payment-verify**. Please also attach your payment screenshot in a ticket if asked."
+                        : `Could not auto-post to payment-verify channel. Please paste this UTR in a ticket at ${DISCORD_INVITE}`),
                 ephemeral: true,
             });
         }
@@ -569,7 +706,15 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "🔑 Key System", value: "Panda Authentication (PUSL-V4) + Knox Security", inline: true },
                         { name: "🏆 Founder", value: `\`${FOUNDER}\``, inline: true },
                         { name: "📌 Version", value: `${VERSION} · Dynamic Common Hit Fix`, inline: true },
-                        { name: "💳 Paid Key", value: `${PLAN_PRICE} · ${PLAN_DURATION} · ${PLAN_ACCOUNTS} — use \`/buy\``, inline: false }
+                        {
+                            name: "💳 Paid Plans",
+                            value:
+                                `🥈 Silver: ${PLANS.silver.summary}\n` +
+                                `🥇 Gold: ${PLANS.gold.summary}\n` +
+                                `💎 Platinum: ${PLANS.platinum.summary}\n` +
+                                `Run \`/buy\` to purchase.`,
+                            inline: false,
+                        }
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Beyond the Limits` })
                     .setTimestamp();
@@ -593,7 +738,7 @@ client.on("interactionCreate", async (interaction) => {
                         "**Step 3 — Click Get Key & complete verification**\n" +
                         "Your key is issued and validated by **Knox Security** (HWID locked).\n\n" +
                         "**Step 4 — Paste the key & unlock Void Hub**\n\n" +
-                        `💳 **Want 2 Days + 3 Accounts?** Pay **${PLAN_PRICE}** to \`${UPI_ID}\` and run \`/payment\`.`
+                        `💳 **Want 2–21 Days + Multi-Account Slots?**\nPay to \`${UPI_ID}\` and run \`/payment\` or \`/buy\`.`
                     )
                     .addFields(
                         { name: "🔐 Panda Auth Fallback", value: PANDA_FALLBACK_URL, inline: false },
@@ -620,7 +765,7 @@ client.on("interactionCreate", async (interaction) => {
 if (process.env.PORT) {
     http.createServer((req, res) => {
         res.writeHead(200, { "Content-Type": "text/plain" });
-        res.end(`Void Hub bot alive · ${VERSION} · Knox Security / Panda Auth · UPI ${UPI_ID}`);
+        res.end(`Void Hub bot alive · ${VERSION} · Silver/Gold/Platinum · Verify channel ${PAYMENT_CHANNEL_ID}`);
     }).listen(process.env.PORT, "0.0.0.0", () => {
         console.log(`[Void Hub] HTTP health server on port ${process.env.PORT}`);
     });

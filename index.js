@@ -32,7 +32,8 @@ const SILVER = 0xC0C0C0;
 const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
 
-const VERSION = "v1.2.0";
+// FIX #1: version was stale ("v1.2.0") while header + changelog describe v1.3.0
+const VERSION = "v1.3.0";
 const FOUNDER = "riely_doodle";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
 const WEBSITE_URL = "https://darshithcd26-sys.github.io/reily_doodles.github.io/";
@@ -110,7 +111,7 @@ const SCRIPTS = [
         label: "Blox Fruits",
         value: "blox_fruits",
         emoji: "🍇",
-        desc: "Void Hub · Blox Fruits · v1.2.0",
+        desc: "Void Hub · Blox Fruits · v1.3.0",
     },
 ];
 
@@ -351,7 +352,9 @@ async function registerCommands() {
     console.log(`[Void Hub] slash commands registered ${GUILD_ID ? `to guild ${GUILD_ID}` : "globally"}`);
 }
 
-client.once("clientReady", async () => {
+// FIX #2: `clientReady` only exists in discord.js >= v14.16.
+// `ready` works in every v14 version (deprecation warning only).
+client.once("ready", async () => {
     console.log(`[Void Hub] online as ${client.user.tag} (${VERSION})`);
     client.user.setActivity(`Blox Fruits · Void Hub ${VERSION} · Silver/Gold/Platinum`, {
         type: ActivityType.Watching,
@@ -432,7 +435,9 @@ client.on("interactionCreate", async (interaction) => {
                 });
             }
 
+            // FIX #4: deferReply first so network probes can't blow Discord's 3s timeout
             if (interaction.commandName === "status") {
+                await interaction.deferReply();
                 await refreshHealth();
                 const raw = endpointHealth.raw;
                 const panda = endpointHealth.panda;
@@ -472,7 +477,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` })
                     .setTimestamp();
 
-                return interaction.reply({
+                return interaction.editReply({
                     embeds: [embed],
                     components: [linkButtons()],
                 });
@@ -500,7 +505,7 @@ client.on("interactionCreate", async (interaction) => {
             if (interaction.commandName === "hitfix") {
                 const embed = new EmbedBuilder()
                     .setColor(PANDA)
-                    .setTitle("⚙ Void Hub v1.2.0 · Dynamic Common Hit Fix")
+                    .setTitle("⚙ Void Hub v1.3.0 · Dynamic Common Hit Fix")
                     .setDescription(
                         "Madium's latest Blox Fruits update rotates hit remotes under `ReplicatedStorage.Common` (`109`, `241`, etc.) with a 6-argument packet.\n\n" +
                         "Void Hub hooks `__namecall` to auto-capture the live remote, encrypted string, seed, and token."
@@ -657,7 +662,6 @@ client.on("interactionCreate", async (interaction) => {
 
             let sentToVerify = false;
 
-            // 1) Explicit channel ID from .env or default 1586951241294946365
             if (PAYMENT_CHANNEL_ID && interaction.guild) {
                 const ch = interaction.guild.channels.cache.get(PAYMENT_CHANNEL_ID)
                     || await interaction.guild.channels.fetch(PAYMENT_CHANNEL_ID).catch(() => null);
@@ -667,7 +671,6 @@ client.on("interactionCreate", async (interaction) => {
                 }
             }
 
-            // 2) Fallback: channel named payment-verify
             if (!sentToVerify && interaction.guild) {
                 const verifyChannel = interaction.guild.channels.cache.find(
                     (c) => c.name === "payment-verify" && c.isTextBased()
@@ -756,8 +759,16 @@ client.on("interactionCreate", async (interaction) => {
         }
     } catch (e) {
         console.error("[Void Hub] interaction error:", e);
-        if (interaction.isRepliable() && !interaction.replied) {
-            interaction.reply({ content: "❌ Something broke. Try again.", ephemeral: true }).catch(() => {});
+        // FIX #3: handle deferred-but-not-replied state correctly
+        if (interaction.isRepliable()) {
+            const payload = { content: "❌ Something broke. Try again.", ephemeral: true };
+            try {
+                if (interaction.replied || interaction.deferred) {
+                    await interaction.followUp(payload);
+                } else {
+                    await interaction.reply(payload);
+                }
+            } catch { /* swallow */ }
         }
     }
 });

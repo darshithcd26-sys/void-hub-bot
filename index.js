@@ -1,4 +1,4 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v1.6.0 (Unified: Sales + Full Moon)
+// index.js — Void Hub Discord Bot · Beyond the Limits · v1.6.1 (Unified: Sales + Full Moon + Resilience fixes)
 require("dotenv").config();
 const fs = require("fs");
 const path = require("path");
@@ -30,7 +30,8 @@ const DASHBOARD_PASS = process.env.DASHBOARD_PASS || "changeme";
 const MOON_API_BASE = (process.env.MOON_API_BASE || "https://blox-fruits-api-blji.onrender.com").replace(/\/+$/, "");
 const MOON_API_URL_OVERRIDE = (process.env.MOON_API_URL || "").trim();
 const MOON_POLL_INTERVAL_MS = Number(process.env.MOON_POLL_INTERVAL_MS || 30_000);
-const MOON_API_TIMEOUT_MS = Number(process.env.MOON_API_TIMEOUT_MS || 45_000);
+const MOON_API_TIMEOUT_MS = Number(process.env.MOON_API_TIMEOUT_MS || 15_000);
+const MOON_DISCOVERY_TIMEOUT_MS = Number(process.env.MOON_DISCOVERY_TIMEOUT_MS || 45_000);
 const MOON_ANNOUNCE_CHANNEL_ID = process.env.ANNOUNCE_CHANNEL_ID || null;
 const MOON_PING_ROLE_ID = process.env.PING_ROLE_ID || null;
 
@@ -44,7 +45,7 @@ const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
 const SKY = 0x38BDF8;
 
-const VERSION = "v1.6.0";
+const VERSION = "v1.6.1";
 const FOUNDER = "riely_doodle";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
 const WEBSITE_URL = "https://darshithcd26-sys.github.io/reily_doodles.github.io/";
@@ -80,7 +81,7 @@ const PLANS = {
     }
 };
 
-const SCRIPTS = [{ label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v1.6.0" }];
+const SCRIPTS = [{ label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v1.6.1" }];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
 // ─────────────────────────── SQLITE (Void Hub) ───────────────────────────
@@ -181,7 +182,8 @@ const MOON_STATE_PATH = path.join(__dirname, "moon-state.json");
 let moonConfig = { guilds: {} };
 let moonState = {
     lastIsFullMoon: false, lastAnnounceAt: 0, lastCheckedAt: 0,
-    lastError: null, lastAnalysis: null, lastRawPreview: null
+    lastError: null, lastAnalysis: null, lastRawPreview: null,
+    cachedApiUrl: null
 };
 let moonApiUrl = MOON_API_URL_OVERRIDE || null;
 
@@ -322,11 +324,11 @@ function analyzeMoonPayload(data) {
 }
 
 // ─────────────────────────── MOON HTTP ───────────────────────────
-async function fetchMoonJson(url) {
+async function fetchMoonJson(url, timeoutMs = MOON_API_TIMEOUT_MS) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), MOON_API_TIMEOUT_MS);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-        const res = await fetch(url, { signal: ctrl.signal, headers: { accept: "application/json", "user-agent": "VoidHubMoon/1.6" } });
+        const res = await fetch(url, { signal: ctrl.signal, headers: { accept: "application/json", "user-agent": "VoidHubMoon/1.6.1" } });
         const text = await res.text();
         if (!res.ok) return { ok: false, error: `HTTP ${res.status}`, status: res.status };
         let data;
@@ -336,12 +338,12 @@ async function fetchMoonJson(url) {
     finally { clearTimeout(timer); }
 }
 const moonSleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function fetchMoonJsonRetry(url, attempts = 3) {
+async function fetchMoonJsonRetry(url, attempts = 2) {
     let last = { ok: false, error: "Unknown" };
     for (let i = 0; i < attempts; i++) {
         last = await fetchMoonJson(url);
         if (last.ok) return last;
-        if (i < attempts - 1) await moonSleep(2000 + i * 3000);
+        if (i < attempts - 1) await moonSleep(1500 + i * 1500);
     }
     return last;
 }
@@ -355,20 +357,63 @@ const MOON_CANDIDATES = [
     `${MOON_API_BASE}/api/status`, `${MOON_API_BASE}/status`, `${MOON_API_BASE}/api`, `${MOON_API_BASE}/`
 ].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
 
-async function discoverMoonEndpoint() {
-    if (MOON_API_URL_OVERRIDE) { console.log(`[Moon] using pinned endpoint: ${MOON_API_URL_OVERRIDE}`); return MOON_API_URL_OVERRIDE; }
-    for (const url of MOON_CANDIDATES) {
-        const r = await fetchMoonJson(url);
-        if (!r.ok) continue;
+let moonDiscoveryPromise = null;
+
+async function probeCandidatesParallel(candidates) {
+    const results = await Promise.all(candidates.map(async (url) => {
+        const r = await fetchMoonJson(url, MOON_DISCOVERY_TIMEOUT_MS);
+        if (!r.ok) return { url, ok: false };
         const a = analyzeMoonPayload(r.data);
-        if (a.hasMoonData || a.servers.length > 0) { moonApiUrl = url; console.log(`[Moon] discovered endpoint: ${url}`); return url; }
-    }
-    for (const url of MOON_CANDIDATES) {
-        const r = await fetchMoonJson(url);
-        if (r.ok) { moonApiUrl = url; console.log(`[Moon] fallback endpoint: ${url}`); return url; }
-    }
-    console.warn("[Moon] no API endpoint found. Set MOON_API_URL.");
-    return null;
+        return { url, ok: true, hasMoon: a.hasMoonData || a.servers.length > 0 };
+    }));
+    const best = results.find((r) => r.ok && r.hasMoon) || results.find((r) => r.ok);
+    return best ? best.url : null;
+}
+
+async function discoverMoonEndpoint() {
+    if (moonApiUrl) return moonApiUrl;
+    if (moonDiscoveryPromise) return moonDiscoveryPromise;
+
+    moonDiscoveryPromise = (async () => {
+        if (MOON_API_URL_OVERRIDE) {
+            const r = await fetchMoonJson(MOON_API_URL_OVERRIDE, MOON_DISCOVERY_TIMEOUT_MS);
+            if (r.ok) {
+                moonApiUrl = MOON_API_URL_OVERRIDE;
+                moonState.cachedApiUrl = moonApiUrl;
+                saveMoonState();
+                console.log(`[Moon] using pinned endpoint: ${moonApiUrl}`);
+                return moonApiUrl;
+            }
+            console.warn(`[Moon] pinned endpoint failed (${r.error}), trying candidates...`);
+        }
+
+        if (moonState.cachedApiUrl) {
+            const r = await fetchMoonJson(moonState.cachedApiUrl, MOON_DISCOVERY_TIMEOUT_MS);
+            if (r.ok) {
+                const a = analyzeMoonPayload(r.data);
+                if (a.hasMoonData || a.servers.length > 0) {
+                    moonApiUrl = moonState.cachedApiUrl;
+                    console.log(`[Moon] using cached endpoint: ${moonApiUrl}`);
+                    return moonApiUrl;
+                }
+            }
+            console.warn("[Moon] cached endpoint failed, re-discovering...");
+        }
+
+        const found = await probeCandidatesParallel(MOON_CANDIDATES);
+        if (found) {
+            moonApiUrl = found;
+            moonState.cachedApiUrl = found;
+            saveMoonState();
+            console.log(`[Moon] discovered endpoint: ${found}`);
+            return found;
+        }
+
+        console.warn("[Moon] no API endpoint found. Set MOON_API_URL.");
+        return null;
+    })().finally(() => { moonDiscoveryPromise = null; });
+
+    return moonDiscoveryPromise;
 }
 
 // ─────────────────────────── MOON FORMATTERS ───────────────────────────
@@ -469,11 +514,12 @@ function buildMoonAnnounceEmbed(a) {
 }
 function buildLiveBoardEmbed(a) {
     const active = a.isFullMoon === true;
+    const waiting = !moonState.lastCheckedAt && !a.servers.length;
     const embed = new EmbedBuilder().setColor(active ? GOLD : INK)
-        .setTitle(active ? "🌕 LIVE · Full Moon ACTIVE" : "🌑 LIVE · No Full Moon")
+        .setTitle(waiting ? "🛰 LIVE · Connecting to moon API..." : active ? "🌕 LIVE · Full Moon ACTIVE" : "🌑 LIVE · No Full Moon")
         .setFooter({ text: `Void Hub Live Board · ${VERSION}` }).setTimestamp();
     const fields = [];
-    fields.push({ name: "Status", value: active ? "🟢 Active" : "🔴 Inactive", inline: true });
+    fields.push({ name: "Status", value: waiting ? "⏳ Waiting for API data" : active ? "🟢 Active" : "🔴 Inactive", inline: true });
     fields.push(moonFreshnessField());
     if (a.remainingSeconds != null && active) fields.push({ name: "Remaining", value: fmtDuration(a.remainingSeconds * 1000), inline: true });
     if (a.nextFullMoonAt) fields.push({ name: "Next Full Moon", value: `<t:${Math.floor(a.nextFullMoonAt / 1000)}:R>`, inline: true });
@@ -483,11 +529,11 @@ function buildLiveBoardEmbed(a) {
             fields.push({ name: "🌕 Full Moon Servers", value: a.moonServers.slice(0, 10).map((s) => serverLine(s)).join("\n") + (a.moonServers.length > 10 ? `\n…and ${a.moonServers.length - 10} more` : "") });
         }
     }
-    embed.addFields(fields.length ? fields : [{ name: "Status", value: "No data yet." }]);
+    embed.addFields(fields.length ? fields : [{ name: "Status", value: "Waiting for moon API data..." }]);
     return embed;
 }
 
-// ─────────────────────────── SLASH COMMANDS (combined) ───────────────────────────
+// ─────────────────────────── SLASH COMMANDS ───────────────────────────
 const commands = [
     // Void Hub
     new SlashCommandBuilder().setName("script").setDescription("Get the official Blox Fruits script · Beyond the Limits"),
@@ -939,11 +985,13 @@ client.on("interactionCreate", async (interaction) => {
             if (interaction.commandName === "changelog") {
                 const embed = new EmbedBuilder().setColor(EMBER).setTitle(`📜 Void Hub Changelog · ${VERSION}`)
                     .setDescription(
-                        "**v1.6.0 — Unified**\n" +
-                        "• Merged Void Hub + Full Moon bot\n" +
-                        "• `/fullmoon`, `/servers`, `/nextfullmoon`\n" +
-                        "• `/moontrack start|stop` (live server board)\n" +
-                        "• `/moonwatch`, `/moonunwatch`, `/moonstatus`\n\n" +
+                        "**v1.6.1 — Stability fixes**\n" +
+                        "• `/moontrack` defers first (no 3s timeout)\n" +
+                        "• Parallel moon endpoint discovery + cached endpoint\n" +
+                        "• Dashboard starts before moon API wakes up\n" +
+                        "• Live board shows \"Connecting…\" while waiting\n" +
+                        "• 15s moon API timeout, 2 retries\n\n" +
+                        "**v1.6.0 — Unified**\n• Merged Void Hub + Full Moon bot\n• `/fullmoon`, `/servers`, `/nextfullmoon`, `/moontrack`, `/moonwatch`, `/moonunwatch`, `/moonstatus`\n\n" +
                         "**v1.5.0**\n• Ticket system, role gating, auto-role, SQLite, web dashboard\n\n" +
                         "**v1.4.0**\n• Approve/Reject + key delivery\n\n" +
                         "**v1.3.0**\n• Silver / Gold / Platinum plans\n\n" +
@@ -1105,23 +1153,40 @@ client.on("interactionCreate", async (interaction) => {
                 return interaction.editReply({ embeds: [embed] });
             }
             if (interaction.commandName === "moontrack") {
-                if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) return interaction.reply({ content: "❌ You need **Manage Server**.", flags: MessageFlags.Ephemeral });
+                if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
+                    return interaction.reply({ content: "❌ You need **Manage Server**.", flags: MessageFlags.Ephemeral });
+                }
                 const sub = interaction.options.getSubcommand();
+                await interaction.deferReply({ flags: MessageFlags.Ephemeral });
                 const g = moonConfig.guilds[interaction.guildId] || {};
+
                 if (sub === "start") {
                     const ch = interaction.options.getChannel("channel");
                     const role = interaction.options.getRole("role");
+
+                    const analysis = moonState.lastAnalysis || analyzeMoonPayload({});
+                    const msg = await ch.send({ embeds: [buildLiveBoardEmbed(analysis)] }).catch((e) => ({ error: e }));
+
+                    if (!msg || msg.error) {
+                        console.error("[Moon] board send failed:", msg?.error?.message || msg?.error);
+                        return interaction.editReply({
+                            content: `❌ Could not post in <#${ch.id}>.\nMake sure the bot has **View Channel**, **Send Messages**, and **Embed Links** in that channel.`
+                        });
+                    }
+
                     g.boardChannelId = ch.id;
+                    g.boardMessageId = msg.id;
                     g.boardRoleId = role?.id || null;
                     moonConfig.guilds[interaction.guildId] = g;
                     saveMoonConfig();
-                    if (!moonState.lastAnalysis) await refreshMoonNow();
-                    const msg = await ch.send({ embeds: [buildLiveBoardEmbed(moonState.lastAnalysis || analyzeMoonPayload({}))] }).catch(() => null);
-                    if (!msg) return interaction.reply({ content: "❌ Could not post in that channel.", flags: MessageFlags.Ephemeral });
-                    g.boardMessageId = msg.id;
-                    saveMoonConfig();
-                    return interaction.reply({ content: `✅ Live server board created in <#${ch.id}> — updates every ${Math.round(MOON_POLL_INTERVAL_MS / 1000)}s.`, flags: MessageFlags.Ephemeral });
+
+                    refreshMoonNow().catch(() => {});
+
+                    return interaction.editReply({
+                        content: `✅ Live server board created in <#${ch.id}> — it auto-updates every ${Math.round(MOON_POLL_INTERVAL_MS / 1000)}s. If it says "Connecting…", the moon API is still waking up (Render cold start).`
+                    });
                 }
+
                 if (sub === "stop") {
                     if (g.boardMessageId && g.boardChannelId) {
                         const ch = await client.channels.fetch(g.boardChannelId).catch(() => null);
@@ -1131,7 +1196,7 @@ client.on("interactionCreate", async (interaction) => {
                     delete g.boardChannelId; delete g.boardMessageId; delete g.boardRoleId;
                     moonConfig.guilds[interaction.guildId] = g;
                     saveMoonConfig();
-                    return interaction.reply({ content: "✅ Live board stopped.", flags: MessageFlags.Ephemeral });
+                    return interaction.editReply({ content: "✅ Live board stopped." });
                 }
             }
             if (interaction.commandName === "moonwatch") {
@@ -1251,9 +1316,14 @@ client.on("interactionCreate", async (interaction) => {
         }
     } catch (e) {
         console.error("[Void Hub] interaction error:", e);
-        if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
-            interaction.reply({ content: "❌ Something broke. Try again.", ephemeral: true }).catch(() => {});
-        }
+        if (!interaction.isRepliable()) return;
+        try {
+            if (interaction.deferred || interaction.replied) {
+                await interaction.editReply({ content: "❌ Something broke. Try again." }).catch(() => {});
+            } else {
+                await interaction.reply({ content: "❌ Something broke. Try again.", ephemeral: true }).catch(() => {});
+            }
+        } catch {}
     }
 });
 
@@ -1286,13 +1356,17 @@ client.once("clientReady", async () => {
     try { await registerCommands(); }
     catch (e) { console.error("[Void Hub] command registration failed:", e); }
 
+    // Start web server FIRST so host health checks pass while the moon API wakes up
+    startDashboard();
+
     // Void Hub health polling
-    await refreshHealth().catch(() => {});
+    refreshHealth().catch(() => {});
     setInterval(() => refreshHealth().catch(() => {}), 5 * 60 * 1000);
 
-    // Moon API discovery + polling
-    await discoverMoonEndpoint();
-    await moonPollLoop();
+    // Moon API discovery + polling in background — never block startup
+    discoverMoonEndpoint()
+        .then(() => { if (moonApiUrl) return moonPollLoop(); })
+        .catch((e) => console.error("[Moon] startup discovery:", e.message));
     setInterval(moonPollLoop, MOON_POLL_INTERVAL_MS);
 
     // Key expiry reminders (every 6h)
@@ -1325,8 +1399,6 @@ client.once("clientReady", async () => {
             for (const t of tickets) if (now - t.lastActivity > TICKET_INACTIVITY_MS) await closeTicket(t.channelId, "Auto-closed after 24h inactivity");
         } catch (e) { console.error("[Void Hub] ticket auto-close error:", e); }
     }, 30 * 60 * 1000);
-
-    startDashboard();
 });
 
 // ─────────────────────────── WEB DASHBOARD ───────────────────────────
@@ -1334,7 +1406,6 @@ function startDashboard() {
     const app = express();
     app.use(express.urlencoded({ extended: true }));
 
-    // Health (public — includes moon data)
     app.get("/health", (_req, res) => {
         res.type("text/plain").send(
             `Void Hub ${VERSION} · ${client.user?.tag || "starting"} · ` +
@@ -1344,7 +1415,6 @@ function startDashboard() {
         );
     });
 
-    // Basic auth for everything else
     app.use((req, res, next) => {
         const auth = req.headers.authorization || "";
         if (!auth.startsWith("Basic ")) {

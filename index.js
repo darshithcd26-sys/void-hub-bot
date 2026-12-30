@@ -1,7 +1,8 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v1.5.0
+// index.js — Void Hub Discord Bot · Beyond the Limits · v1.5.1
 // Hardened Edition: beginner-friendly key flow, presence tracking for
-// developer & manager, 17 layers of exception handling, atomic DB,
-// tickets, trials, redeem codes, suggestions, payment approval.
+// developer & manager (posts to channel 1586039687338795205), 17 layers
+// of exception handling, atomic DB, tickets, trials, redeem codes,
+// suggestions, payment approval.
 require("dotenv").config();
 const http = require("http");
 const fs = require("fs");
@@ -40,7 +41,8 @@ const VOUCH_CHANNEL_ID = process.env.VOUCH_CHANNEL_ID || null;
 const SUGGESTION_CHANNEL_ID = process.env.SUGGESTION_CHANNEL_ID || null;
 const BUYER_ROLE_ID = process.env.BUYER_ROLE_ID || null;
 const TRIAL_ROLE_ID = process.env.TRIAL_ROLE_ID || null;
-const STATUS_CHANNEL_ID = process.env.STATUS_CHANNEL_ID || null;
+// v1.5.1 — online alerts posted here by default
+const STATUS_CHANNEL_ID = process.env.STATUS_CHANNEL_ID || "1586039687338795205";
 
 const EMBER = 0xE8503A;
 const INK = 0x14110F;
@@ -51,8 +53,9 @@ const SILVER = 0xC0C0C0;
 const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
 
-const VERSION = "v1.5.0";
+const VERSION = "v1.5.1";
 const FOUNDER = "riely_doodle";
+const MANAGER = "xravan7180";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
 const WEBSITE_URL = "https://darshithcd26-sys.github.io/reily_doodles.github.io/";
 const RAW_URL = "https://raw.githubusercontent.com/darshithcd26-sys/VOID-HUB/refs/heads/main/MAIN";
@@ -110,7 +113,7 @@ const PLANS = {
 };
 
 const SCRIPTS = [
-    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v1.5.0" },
+    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v1.5.1" },
 ];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
@@ -348,11 +351,44 @@ async function logAction(guild, title, description, color = EMBER) {
     await safeSend(ch, { embeds: [embed] });
 }
 
+// ─────────────────────────────────────────────────────────────
+//  ONLINE STATUS NOTIFIER (v1.5.1 — hardened + embed + multi-guild)
+// ─────────────────────────────────────────────────────────────
 async function notifyOnlineStatus(guild, message) {
     console.log(`[Void Hub] ${message}`);
-    if (!STATUS_CHANNEL_ID || !guild) return;
-    const ch = await safeFetchChannel(guild, STATUS_CHANNEL_ID);
-    if (ch) await safeSend(ch, { content: `🟢 ${message}` });
+
+    if (!STATUS_CHANNEL_ID) return;
+
+    // Try the passed guild first, then scan every guild the bot is in
+    let ch = null;
+    if (guild) ch = await safeFetchChannel(guild, STATUS_CHANNEL_ID);
+    if (!ch) {
+        for (const g of client.guilds.cache.values()) {
+            ch = await safeFetchChannel(g, STATUS_CHANNEL_ID);
+            if (ch) break;
+        }
+    }
+
+    if (!ch) {
+        console.error(`[Void Hub] ❌ Status channel ${STATUS_CHANNEL_ID} not found — bot may not be in that server or lacks access.`);
+        return;
+    }
+    if (!ch.isTextBased()) {
+        console.error(`[Void Hub] ❌ Channel ${STATUS_CHANNEL_ID} is not a text channel.`);
+        return;
+    }
+
+    const isDev = /developer/i.test(message);
+    const embed = new EmbedBuilder()
+        .setColor(isDev ? GOLD : KNOX)
+        .setDescription(message)
+        .setFooter({ text: `Void Hub ${VERSION} · Presence Alert` })
+        .setTimestamp();
+
+    const sent = await safeSend(ch, { embeds: [embed] });
+    if (!sent) {
+        console.error(`[Void Hub] ❌ Could not send to channel ${STATUS_CHANNEL_ID}. Check Send Messages + Embed Links permissions.`);
+    }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -441,6 +477,7 @@ const client = new Client({
         GatewayIntentBits.GuildMessages,
         GatewayIntentBits.MessageContent,
         GatewayIntentBits.GuildPresences,
+        GatewayIntentBits.GuildMembers,
     ],
 });
 
@@ -613,7 +650,7 @@ function suggestionButtons(s) {
     )];
 }
 
-// ── BEGINNER-FRIENDLY KEY EMBED (rewritten for v1.5.0) ──
+// ── BEGINNER-FRIENDLY KEY EMBED ──
 function buildKeyGuideEmbed(entry) {
     return new EmbedBuilder()
         .setColor(KNOX)
@@ -683,13 +720,55 @@ async function checkTrackedPresencesOnStartup() {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  STARTUP HEARTBEAT (v1.5.1 — confirms status channel works)
+// ─────────────────────────────────────────────────────────────
+async function sendStartupHeartbeat() {
+    try {
+        const guild = GUILD_ID
+            ? client.guilds.cache.get(GUILD_ID)
+            : client.guilds.cache.first();
+        let ch = guild ? await safeFetchChannel(guild, STATUS_CHANNEL_ID) : null;
+        if (!ch) {
+            for (const g of client.guilds.cache.values()) {
+                ch = await safeFetchChannel(g, STATUS_CHANNEL_ID);
+                if (ch) break;
+            }
+        }
+        if (!ch) {
+            console.error(`[Void Hub] ❌ Could not access status channel ${STATUS_CHANNEL_ID} at startup.`);
+            return;
+        }
+        const sent = await safeSend(ch, {
+            embeds: [
+                new EmbedBuilder()
+                    .setColor(LIME)
+                    .setTitle("✅ Void Hub Online")
+                    .setDescription(
+                        `Bot restarted · ${VERSION}\n` +
+                        `👑 Developer: \`${FOUNDER}\`\n` +
+                        `🛡 Server Manager: \`${MANAGER}\`\n\n` +
+                        `I'll post here whenever the developer or server manager comes online.`
+                    )
+                    .setFooter({ text: `Void Hub ${VERSION}` })
+                    .setTimestamp(),
+            ],
+        });
+        if (sent) console.log(`[Void Hub] ✅ Startup heartbeat posted to channel ${STATUS_CHANNEL_ID}`);
+        else console.error(`[Void Hub] ❌ Could not post startup heartbeat to channel ${STATUS_CHANNEL_ID}.`);
+    } catch (e) {
+        console.error("[Void Hub] startup heartbeat failed:", errMsg(e));
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
 //  READY
 // ─────────────────────────────────────────────────────────────
 client.once("ready", async () => {
     console.log("─".repeat(60));
     console.log(`[Void Hub] online as ${client.user.tag} (${VERSION})`);
     console.log(`[Void Hub] Developer: ${FOUNDER}`);
-    console.log(`[Void Hub] Server Manager: xravan7180`);
+    console.log(`[Void Hub] Server Manager: ${MANAGER}`);
+    console.log(`[Void Hub] Status channel: ${STATUS_CHANNEL_ID}`);
     console.log(`[Void Hub] Plans: Silver ₹10 · Gold ₹30 · Platinum ₹100`);
     console.log("─".repeat(60));
 
@@ -705,6 +784,7 @@ client.once("ready", async () => {
 
     try { loadDB(); } catch (e) { console.error("[Void Hub] DB init failed:", errMsg(e)); }
 
+    await sendStartupHeartbeat();
     await checkTrackedPresencesOnStartup();
 
     // Hourly auto-expire sweep
@@ -733,7 +813,7 @@ client.once("ready", async () => {
 });
 
 // ─────────────────────────────────────────────────────────────
-//  PRESENCE UPDATE (dev & manager online alerts)
+//  PRESENCE UPDATE (dev & manager online alerts → channel)
 // ─────────────────────────────────────────────────────────────
 client.on("presenceUpdate", async (oldPresence, newPresence) => {
     try {
@@ -747,7 +827,6 @@ client.on("presenceUpdate", async (oldPresence, newPresence) => {
         const now = newPresence.status || "offline";
         lastStatus.set(user.id, now);
 
-        // Only notify on transition: offline → online-ish
         const wasOffline = was === "offline";
         const isNowOnline = now !== "offline";
         if (wasOffline && isNowOnline) {
@@ -855,7 +934,6 @@ client.on("interactionCreate", async (interaction) => {
                     const member = await safeFetchMember(interaction.guild, owner.id);
                     if (member) await safeRoleAdd(member, BUYER_ROLE_ID);
                 }
-                await safeEdit(interaction.message, { embeds: [buildPaymentEmbed(payment)], components: [] }).catch(() => {});
                 await interaction.update({ embeds: [buildPaymentEmbed(payment)], components: [] }).catch(() => {});
                 await logAction(interaction.guild, "✅ Payment Approved",
                     `**User:** <@${owner.id}>\n**Plan:** ${plan.name} · ${plan.price}\n**Payment:** \`${payment.id}\`\n**Admin:** <@${interaction.user.id}>`, KNOX);
@@ -1002,25 +1080,24 @@ client.on("interactionCreate", async (interaction) => {
                 const embed = new EmbedBuilder()
                     .setColor(EMBER).setTitle(`📜 Void Hub Changelog · ${VERSION}`)
                     .setDescription(
+                        "**v1.5.1 — Presence Alerts → Channel**\n" +
+                        "• Dev/Manager online alerts now post to channel `1586039687338795205`\n" +
+                        "• Startup heartbeat message so you can confirm the channel works\n" +
+                        "• Improved error logging when channel is unreachable\n\n" +
                         "**v1.5.0 — Beginner-Friendly Keys + Presence Tracking + Hardened Errors**\n" +
                         "• Key guide rewritten in plain language (no jargon)\n" +
                         "• Developer & Server Manager online alerts (console + status channel)\n" +
                         "• `/online` command to check who's online\n" +
-                        "• 17 new exception-handling layers (safe API wrappers, timeouts, atomic DB writes, backups, error code mapping)\n" +
-                        "• Global uncaught-exception handler + graceful shutdown DB save\n\n" +
+                        "• 17 new exception-handling layers\n\n" +
                         "**v1.4.0 — Extended Edition**\n" +
-                        "• Persistent JSON data store\n" +
-                        "• `/profile`, `/ticket`, `/close`, `/trial`, `/redeem`, `/gencode`\n" +
-                        "• `/suggest` with live voting · `/faq` · `/stats` · `/history`\n" +
-                        "• `/vouch`, `/announce`, `/ping`, `/config`\n" +
+                        "• Persistent JSON data store · Tickets · Trials · Redeem codes\n" +
+                        "• Suggestions with live voting · FAQ · Stats · History · Vouch\n" +
                         "• Admin payment Approve / Reject with auto-role\n" +
                         "• Auto-expire plans (hourly sweep)\n" +
-                        "• Anti-scam message detection + audit logging\n\n" +
-                        "**v1.3.0 — Silver / Gold / Platinum Plans + Payment Verify**\n" +
-                        "• Added ₹10 Silver · ₹30 Gold · ₹100 Platinum\n" +
-                        "• Auto payment verify channel\n\n" +
-                        "**v1.2.0 — Dynamic Common Hit Engine**\n" +
-                        "• Rotating hit remote capture + 6-arg packet + 8-char token\n\n" +
+                        "• Anti-scam detection + audit logging\n\n" +
+                        "**v1.3.0 — Silver / Gold / Platinum Plans**\n" +
+                        "• Added ₹10 Silver · ₹30 Gold · ₹100 Platinum\n\n" +
+                        "**v1.2.0 — Dynamic Common Hit Engine**\n\n" +
                         "**v1.0.0**\n• Initial Blox Fruits release by riely_doodle"
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
@@ -1031,7 +1108,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setColor(INK).setTitle("🏆 Void Hub Credits")
                     .setDescription(
                         `**Founder & Only Developer:** \`${FOUNDER}\`\n` +
-                        `**Server Manager:** \`xravan7180\`\n` +
+                        `**Server Manager:** \`${MANAGER}\`\n` +
                         `**Version:** ${VERSION}\n` +
                         `**Security:** Knox Security + Panda Authentication\n` +
                         `**Community:** [discord.gg/EhMmF5Yafe](${DISCORD_INVITE})\n` +
@@ -1342,7 +1419,8 @@ client.on("interactionCreate", async (interaction) => {
                     .addFields(
                         { name: "Version", value: VERSION, inline: true },
                         { name: "Developer", value: FOUNDER, inline: true },
-                        { name: "Server Manager", value: "xravan7180", inline: true },
+                        { name: "Server Manager", value: MANAGER, inline: true },
+                        { name: "Status Channel", value: fmt(STATUS_CHANNEL_ID), inline: true },
                         { name: "Payment Channel", value: fmt(PAYMENT_CHANNEL_ID), inline: true },
                         { name: "Admin Role", value: ADMIN_ROLE_ID ? fmt(ADMIN_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Ticket Category", value: fmt(TICKET_CATEGORY_ID), inline: true },
@@ -1350,7 +1428,6 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "Announce Channel", value: fmt(ANNOUNCE_CHANNEL_ID), inline: true },
                         { name: "Vouch Channel", value: fmt(VOUCH_CHANNEL_ID), inline: true },
                         { name: "Suggestion Channel", value: fmt(SUGGESTION_CHANNEL_ID), inline: true },
-                        { name: "Status Channel", value: fmt(STATUS_CHANNEL_ID), inline: true },
                         { name: "Buyer Role", value: BUYER_ROLE_ID ? fmt(BUYER_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Trial Role", value: TRIAL_ROLE_ID ? fmt(TRIAL_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Developer Tracking", value: ONLINE_TRACKER.developer.id ? `ID: \`${ONLINE_TRACKER.developer.id}\`` : `Username: \`${ONLINE_TRACKER.developer.username}\``, inline: true },
@@ -1364,7 +1441,6 @@ client.on("interactionCreate", async (interaction) => {
                     .setColor(LIME).setTitle("🟢 Void Hub · Tracked Users Status")
                     .setDescription("Live online status of the developer and server manager.");
                 for (const [role, cfg] of Object.entries(ONLINE_TRACKER)) {
-                    // find user id from lastStatus or by scanning guild members
                     let userId = cfg.id;
                     let label = cfg.username;
                     if (!userId) {
@@ -1501,7 +1577,7 @@ if (process.env.PORT) {
     try {
         http.createServer((req, res) => {
             res.writeHead(200, { "Content-Type": "text/plain" });
-            res.end(`Void Hub bot alive · ${VERSION} · Silver/Gold/Platinum · Verify channel ${PAYMENT_CHANNEL_ID}`);
+            res.end(`Void Hub bot alive · ${VERSION} · Silver/Gold/Platinum · Status ${STATUS_CHANNEL_ID}`);
         }).listen(process.env.PORT, "0.0.0.0", () => {
             console.log(`[Void Hub] HTTP health server on port ${process.env.PORT}`);
         });

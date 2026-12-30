@@ -1,4 +1,5 @@
 // index.js — Void Hub Discord Bot · Beyond the Limits · v1.3.0 (Silver / Gold / Platinum)
+// Merged with auto-support message handler (key question detection)
 require("dotenv").config();
 const http = require("http");
 const {
@@ -161,10 +162,21 @@ const commands = [
     new SlashCommandBuilder().setName("help").setDescription("Interactive Void Hub help menu"),
 ].map((c) => c.toJSON());
 
-const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+// FIX: added GuildMessages + MessageContent for the auto-support messageCreate handler
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent,
+    ],
+});
 
 const cooldowns = new Map();
 const COOLDOWN_MS = 3000;
+
+// Cooldowns for auto-support replies (separate from slash command cooldowns)
+const autoReplyCooldowns = new Map();
+const AUTO_REPLY_COOLDOWN_MS = 15000; // 15s per user to prevent spam
 
 function checkCooldown(userId) {
     const now = Date.now();
@@ -172,6 +184,37 @@ function checkCooldown(userId) {
     if (now - last < COOLDOWN_MS) return false;
     cooldowns.set(userId, now);
     return true;
+}
+
+// === Auto-support: detects variations & typos of "where/how to get key" ===
+function isAskingForKey(rawContent) {
+    const text = rawContent
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ") // remove punctuation like ?, !, .
+        .replace(/\s+/g, " ")
+        .trim();
+
+    // Ignore very long messages (likely pasting logs/code, not asking a question)
+    if (!text || text.length > 120) return false;
+
+    // Must mention "key" (or common typos like "kye", "keys")
+    const hasKeyWord = /\b(key|keys|kye|keey)\b/.test(text);
+    if (!hasKeyWord) return false;
+
+    // Question / intent words (including common typos)
+    const intentPatterns = [
+        /\b(where|wher|were|ware|whr)\b/,
+        /\b(how|hw|hwo)\b/,
+        /\b(get|gt|grab|obtain|find|fnd|receive|claim)\b/,
+        /\b(need|want|pls|plz|please|help|link|url|site|website)\b/,
+        /\b(expired|invalid|not working|doesnt work|broken)\b/,
+    ];
+
+    // Trigger if "key" appears with at least one intent/question word, OR the user just typed "key" / "get key"
+    const isShortDirectAsk = /^(get\s*)?(the\s*)?(key|keys|kye)$/.test(text);
+    const matchesIntent = intentPatterns.some((regex) => regex.test(text));
+
+    return isShortDirectAsk || matchesIntent;
 }
 
 function baseEmbed(title, description) {
@@ -370,6 +413,42 @@ client.once("ready", async () => {
     setInterval(() => refreshHealth().catch(() => {}), 5 * 60 * 1000);
 });
 
+// === Auto-support: reply when users ask how/where to get a key ===
+client.on("messageCreate", async (message) => {
+    // Ignore bots and DMs
+    if (message.author.bot || !message.guild) return;
+
+    if (!isAskingForKey(message.content)) return;
+
+    // Cooldown check (per-user, 15s)
+    const now = Date.now();
+    const lastUsed = autoReplyCooldowns.get(message.author.id) || 0;
+    if (now - lastUsed < AUTO_REPLY_COOLDOWN_MS) return;
+    autoReplyCooldowns.set(message.author.id, now);
+
+    const keyEmbed = new EmbedBuilder()
+        .setColor(EMBER)
+        .setTitle("🔑 How to Get Your Void Hub Key")
+        .setDescription(
+            "Follow these steps to generate and activate your key:\n\n" +
+            "**1.** Execute/load the **loadstring** in your executor.\n" +
+            "**2.** The **Panda Authentication (PUSL-V4)** gate appears — copy the key link.\n" +
+            "**3.** Complete the verification steps in your browser to receive your key.\n" +
+            "**4.** Paste the generated key back into the script — **Knox Security** validates it (HWID locked).\n\n" +
+            `💳 **Want 2–21 Days + Multi-Account Slots?** Pay to \`${UPI_ID}\` and run \`/buy\` or \`/payment\`.`
+        )
+        .setFooter({ text: `VOID HUB HELPER • Auto-Support • ${VERSION}` });
+
+    try {
+        await message.reply({
+            embeds: [keyEmbed],
+            allowedMentions: { repliedUser: true },
+        });
+    } catch (e) {
+        console.error("[Void Hub] auto-reply failed:", e);
+    }
+});
+
 client.on("interactionCreate", async (interaction) => {
     try {
         // Plan buttons -> open prefilled payment modal
@@ -559,7 +638,8 @@ client.on("interactionCreate", async (interaction) => {
                         "• Added ₹10 Silver (2 Days · 3 Accounts)\n" +
                         "• Added ₹30 Gold (7 Days · 5 Accounts)\n" +
                         "• Added ₹100 Platinum (3 Weeks · 10 Accounts)\n" +
-                        "• Auto payment verify channel: `1586951241294946365`\n\n" +
+                        "• Auto payment verify channel: `1586951241294946365`\n" +
+                        "• Added auto-support auto-reply for key questions\n\n" +
                         "**v1.2.0 — Dynamic Common Hit Engine**\n" +
                         "• Rotating `ReplicatedStorage.Common` (`241` / `109`) capture via `__namecall`\n" +
                         "• 6-argument hit packet + 8-char token sync\n" +
@@ -617,7 +697,8 @@ client.on("interactionCreate", async (interaction) => {
                         "`/security` — Knox Security & Panda Auth\n" +
                         "`/changelog` — Version history\n" +
                         "`/credits` — Founder & credits\n" +
-                        "`/website` — Official website link"
+                        "`/website` — Official website link\n\n" +
+                        "💬 **Just ask \"where key?\" in chat** — the bot auto-replies with key steps."
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` })
                     .setTimestamp();

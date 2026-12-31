@@ -1,16 +1,17 @@
-POST http://<your-bot-host>:<PORT>/tuktuk
-Content-Type: application/json
-
 {
-  "title": "Prehistoric Island Spawned",
-  "emoji": "🏝️",
-  "eventKey": "prehistoric",
-  "sea": "Sea 3",
-  "players": "10/12",
-  "timeOfDay": "Night",
-  "distance": "36142m",
-  "jobId": "64866ff2-e586-498d-9dc3-199105e8ea3f",
-  "placeId": "100117331123089",
-  "tuktukCode": ".7hZhnjQWQ2Rc5cQx9t50W00AL3n6nhtmnQ6G7Q9B52ZWn365627BW4QmY0R0cBQBL7L5LhGFQ6605YtB8868nRQ8m.",
-  "secret": "voidhub"
+  "name": "void-hub-bot",
+  "version": "2.1.1",
+  "description": "Void Hub Discord Bot - Beyond the Limits",
+  "main": "index.js",
+  "private": true,
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.16.3",
+    "dotenv": "^16.4.5"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
 }

@@ -4,7 +4,7 @@
 //   • Real-time TukTuk / Prehistoric Island Scanner embeds → channel 1587514156175851561
 //   • HTTP webhook (/tuktuk, /api/scan) + optional SCANNER_API_URL poller
 //   • Per-user Panda Auth key links (?hwid=<discord_id>) — stable per Discord account
-//   • /key & chat triggers ("where key", "kry", "/key") send key guide to DMs
+//   • /key & chat triggers ("where key", "kry", "/key") send soothing key guide to DMs
 //   • /validate & "validate my key" chat trigger — check key validity in Discord
 //   • Per-guild Disboard 2-hour bump reminder (persisted, restored on restart)
 //   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
@@ -593,7 +593,7 @@ function buildValidityFieldValue(userId) {
     if (!v.active) {
         return (
             "❌ **No active paid plan**\n" +
-            "Free Panda Auth keys only · Upgrade via `/buy` (Silver ₹10 · Gold ₹30 · Platinum ₹100)"
+            "🌿 Free Panda Auth keys only · Upgrade anytime via `/buy` (Silver ₹10 · Gold ₹30 · Platinum ₹100)"
         );
     }
     return (
@@ -1237,7 +1237,10 @@ function suggestionButtons(s) {
     )];
 }
 
-// Per-user key guide DM embed — includes plan validity days/hours, half-encrypted key ref, URL
+// ─────────────────────────────────────────────────────────────
+//  UPDATED SOOTHING DM KEY GUIDE (REORDERED)
+//  1. Key Link  2. How to Complete  3. Script  4. Info/Validation  5. Plans
+// ─────────────────────────────────────────────────────────────
 function buildKeyDMEmbed(entry, userId) {
     const personalUrl = getUserKeyUrl(userId);
     const crypt = getUserKeyCrypto(userId);
@@ -1247,41 +1250,58 @@ function buildKeyDMEmbed(entry, userId) {
         .setColor(KNOX)
         .setTitle(`${entry.emoji} ${entry.label} · Your Key Guide, Plan & Validation`)
         .setDescription(
-            "**🎯 Everyone can do this — no tech knowledge needed!**\n" +
-            "📩 *This guide is sent every time you generate your key.*"
+            "🌿 **Take a deep breath — you're all set!** No tech knowledge needed at all.\n" +
+            "📩 *This gentle guide is sent every time you generate your key.*"
         )
         .addFields(
             {
-                name: "📋 Your Current Plan & Validation Time",
-                value: validityField,
-                inline: false,
-            },
-            {
-                name: "🔐 Your Half-Encrypted Key Reference",
+                name: "🔗 Your Personal Key Link",
                 value:
-                    `\`${crypt.maskedDisplay}\`\n` +
-                    `🔒 *Second half is encrypted for security so others cannot copy or share it.*\n` +
-                    `🛡️ **To check validity:** come to our Discord server and search **\`validate my key\`** or run **\`/validate\`**.`,
+                    `**[✨ Click here to get your key ✨](${personalUrl})**\n` +
+                    `\`${personalUrl}\`\n` +
+                    `🔒 *This link is tied to **your Discord account** — please keep it safe and don't share it.*`,
                 inline: false,
             },
             {
-                name: "🔑 Your Personal Panda Auth Link",
-                value: `**[Click here to get your key](${personalUrl})**\n\`${personalUrl}\`\nThis link is tied to **your Discord account** — don't share it.`,
-                inline: false,
-            },
-            {
-                name: "🛠️ Step-by-Step to Get Your Key",
+                name: "🌱 How to Complete It (Step-by-Step)",
                 value:
-                    "**1.** Copy this code:\n```lua\n" + LOADSTRING + "\n```\n" +
-                    "**2.** Paste it into your executor and press Run. A **Panda Auth** page opens in your browser.\n" +
-                    "**3.** Click **Get Key**, complete verification, copy the key shown.\n" +
-                    "**4.** Paste the key back into the script. Done ✅",
+                    "**1️⃣ Open your link:** Click the personal link above and complete the quick Panda Auth check.\n" +
+                    "**2️⃣ Copy your key:** Once done, copy the full key shown.\n" +
+                    "**3️⃣ Copy the script below:** Grab the code from the Script section.\n" +
+                    "**4️⃣ Run & enjoy:** Paste the script into your executor, enter your key if prompted, and you're ready to go!",
                 inline: false,
             },
-            { name: "🤔 What is Panda Auth?", value: "Panda Auth proves you're a real person and stops fake copies of Void Hub.", inline: false },
-            { name: "🔒 What is Knox Security?", value: "Knox Security locks your key to your device (HWID) so others can't steal/share it.", inline: false },
-            { name: "💳 Need More Time?", value: `Silver ₹10 (2 days) · Gold ₹30 (7 days) · Platinum ₹100 (3 weeks). Run \`/buy\` or visit ${WEBSITE_URL}`, inline: false },
-            { name: "🆘 Stuck? Need help?", value: `Open a ticket with \`/ticket\` or join ${DISCORD_INVITE}`, inline: false },
+            {
+                name: "🛠️ Your Script",
+                value: "Copy this code:\n```lua\n" + LOADSTRING + "\n```",
+                inline: false,
+            },
+            {
+                name: "🛡️ Your Key Info & Validation",
+                value:
+                    `🔐 **Half-Encrypted Key Reference:**\n\`${crypt.maskedDisplay}\`\n` +
+                    `*The second half is encrypted for your security so others cannot copy or share it.*\n\n` +
+                    `📋 **Current Plan:**\n${validityField}\n\n` +
+                    `✅ **To check validity:** Come to our Discord server and search **\`validate my key\`** or run **\`/validate\`**.`,
+                inline: false,
+            },
+            {
+                name: "📋 Plans & Upgrades",
+                value:
+                    `💳 **Silver** — ₹10 (2 Days · 3 Accounts)\n` +
+                    `🥇 **Gold** — ₹30 (7 Days · 5 Accounts)\n` +
+                    `💎 **Platinum** — ₹100 (3 Weeks · 10 Accounts)\n` +
+                    `✨ Upgrade anytime via \`/buy\` or visit ${WEBSITE_URL}`,
+                inline: false,
+            },
+            {
+                name: "💡 Good to Know & Support",
+                value:
+                    `🤔 **Panda Auth:** Proves you're a real person and stops fake copies of Void Hub.\n` +
+                    `🔒 **Knox Security:** Locks your key to your device (HWID) so others can't steal/share it.\n` +
+                    `🆘 **Stuck?** Open a ticket with \`/ticket\` or join ${DISCORD_INVITE} — we're happy to help!`,
+                inline: false,
+            },
         )
         .setFooter({ text: `Void Hub ${VERSION} · DM Key Guide · Validate via /validate` })
         .setTimestamp();
@@ -2166,7 +2186,7 @@ client.on("interactionCreate", async (interaction) => {
 
                 if (dm.ok) {
                     return interaction.editReply({
-                        content: "✅ Sent to your **DMs** — includes your key guide, current plan validity (days/hours), half-encrypted key reference, and personal Panda Auth URL.\n*To re-check anytime, come to Discord and search **`validate my key`** or use `/validate`.*",
+                        content: "✅ Sent to your **DMs** — includes your personal key link, simple steps, script, key info/validation, and plans.\n*To re-check anytime, come to Discord and search **`validate my key`** or use `/validate`.*",
                     }).catch(() => {});
                 }
                 return interaction.editReply({
@@ -2314,76 +2334,94 @@ client.on("interactionCreate", async (interaction) => {
             if (interaction.commandName === "profile") {
                 const targetUser = interaction.options.getUser("user");
                 let target = interaction.user;
-                if (targetUser && targetUser.id !== interaction.user.id) {
-                    if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ You can only view your own profile.", ephemeral: true });
+                if (targetUser) {
+                    if (!isAdmin(interaction.member)) {
+                        return safeReply(interaction, { content: "❌ Admin only to view other profiles.", ephemeral: true });
+                    }
                     target = targetUser;
                 }
-                const u = getUser(target.id);
                 const v = getUserValidity(target.id);
                 const crypt = getUserKeyCrypto(target.id);
+                const u = v.user;
+
                 const embed = new EmbedBuilder()
-                    .setColor(v.active ? v.plan.color : INK)
-                    .setTitle(`👤 ${target.username} · Void Hub Profile`)
-                    .setThumbnail(target.displayAvatarURL())
+                    .setColor(v.active ? (v.plan?.color || KNOX) : INK)
+                    .setTitle(`👤 Void Hub Profile · ${target.username}`)
+                    .setThumbnail(target.displayAvatarURL?.() || null)
                     .addFields(
-                        { name: "Plan", value: v.active ? `${v.plan.emoji} ${v.plan.name}` : "❌ No active plan", inline: true },
-                        { name: "Expires", value: v.active ? `<t:${Math.floor(v.expiresAt / 1000)}:R>` : "—", inline: true },
-                        { name: "Remaining", value: v.active ? `\`${v.remainingText}\`` : "—", inline: true },
-                        { name: "HWID Slots", value: v.active ? `${v.hwidSlots}` : "0", inline: true },
-                        { name: "Trial Used", value: u.trialUsed ? "Yes" : "No", inline: true },
-                        { name: "Key Ref (Encrypted)", value: `\`${crypt.maskedDisplay}\``, inline: false },
-                        { name: "Payments", value: `${u.payments.length}`, inline: true },
-                        { name: "Vouches", value: `${u.vouches.length}`, inline: true },
+                        {
+                            name: "📋 Plan Status",
+                            value: v.active
+                                ? `${v.plan.emoji} **${v.plan.name} Plan**\n⏳ Remaining: \`${v.remainingText}\`\n📅 Expires: <t:${Math.floor(v.expiresAt / 1000)}:R>`
+                                : "❌ No active paid plan",
+                            inline: false,
+                        },
+                        { name: "🖥️ HWID Slots", value: v.active ? `\`${v.hwidSlots}\`` : "`0`", inline: true },
+                        { name: "🎁 Trial Used", value: u.trialUsed ? "✅ Yes" : "❌ No", inline: true },
+                        { name: "🧾 Payments", value: `\`${(u.payments || []).length}\``, inline: true },
+                        { name: "⭐ Vouches", value: `\`${(u.vouches || []).length}\``, inline: true },
+                        { name: "🔐 Key Ref", value: `\`${crypt.maskedDisplay}\``, inline: false },
                     )
-                    .setFooter({ text: `Void Hub ${VERSION} · User ID: ${target.id}` }).setTimestamp();
+                    .setFooter({ text: `Void Hub ${VERSION} · Profile` })
+                    .setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
 
             if (interaction.commandName === "ticket") {
                 const reason = interaction.options.getString("reason") || "No reason provided";
-                const sanitized = interaction.user.username.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 20) || "user";
-                const existing = interaction.guild.channels.cache.find((c) => c.name === `ticket-${sanitized}`);
-                if (existing) return safeReply(interaction, { content: `🎫 You already have an open ticket: <#${existing.id}>`, ephemeral: true });
+                const existing = interaction.guild.channels.cache.find(
+                    (c) => c.name === `ticket-${interaction.user.username.toLowerCase().replace(/[^a-z0-9]/g, "")}`
+                );
+                if (existing) {
+                    return safeReply(interaction, { content: `🎫 You already have a ticket open: <#${existing.id}>`, ephemeral: true });
+                }
+
+                await safeDefer(interaction, { ephemeral: true });
                 try {
-                    const parent = TICKET_CATEGORY_ID ? interaction.guild.channels.cache.get(TICKET_CATEGORY_ID) : null;
                     const ch = await interaction.guild.channels.create({
-                        name: `ticket-${sanitized}`,
+                        name: `ticket-${interaction.user.username.toLowerCase().replace(/[^a-z0-9]/g, "")}`.slice(0, 90),
                         type: ChannelType.GuildText,
-                        parent: parent?.id || null,
-                        topic: `Ticket for ${interaction.user.tag} (${interaction.user.id}) · ${reason}`,
+                        parent: TICKET_CATEGORY_ID || null,
                         permissionOverwrites: [
                             { id: interaction.guild.id, deny: [PermissionFlagsBits.ViewChannel] },
-                            { id: interaction.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.AttachFiles] },
-                            ...(ADMIN_ROLE_ID ? [{ id: ADMIN_ROLE_ID, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageMessages] }] : []),
+                            {
+                                id: interaction.user.id,
+                                allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
+                            },
+                            ...(ADMIN_ROLE_ID
+                                ? [{
+                                    id: ADMIN_ROLE_ID,
+                                    allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
+                                }]
+                                : []),
                         ],
                     });
-                    bumpStat("ticketsOpened");
-                    const embed = new EmbedBuilder()
-                        .setColor(EMBER).setTitle("🎫 Support Ticket Opened")
-                        .setDescription(
-                            `**User:** <@${interaction.user.id}> (\`${interaction.user.tag}\`)\n` +
-                            `**Reason:** ${reason}\n\n` +
-                            `A staff member will be with you shortly. Use the button below to close this ticket when done.`
-                        )
-                        .setFooter({ text: `Void Hub ${VERSION} · Ticket System` }).setTimestamp();
-                    const row = new ActionRowBuilder().addComponents(
-                        new ButtonBuilder().setCustomId(`ticket_close:${ch.id}`).setLabel("Close Ticket").setEmoji("🔒").setStyle(ButtonStyle.Danger),
+
+                    const closeBtn = new ActionRowBuilder().addComponents(
+                        new ButtonBuilder().setCustomId(`ticket_close:${ch.id}`).setLabel("Close Ticket").setEmoji("🔒").setStyle(ButtonStyle.Danger)
                     );
-                    await ch.send({ content: `<@${interaction.user.id}>${ADMIN_ROLE_ID ? ` <@&${ADMIN_ROLE_ID}>` : ""}`, embeds: [embed], components: [row] }).catch(() => {});
+                    const embed = new EmbedBuilder()
+                        .setColor(LIME)
+                        .setTitle("🎫 Support Ticket Opened")
+                        .setDescription(`Hello <@${interaction.user.id}>! Our team will be with you shortly.\n\n**Reason:** ${reason}`)
+                        .setFooter({ text: `Void Hub ${VERSION} · Ticket` })
+                        .setTimestamp();
+                    await safeSend(ch, { content: `<@${interaction.user.id}>`, embeds: [embed], components: [closeBtn] });
+                    bumpStat("ticketsOpened");
                     await logAction(interaction.guild, "🎫 Ticket Opened",
-                        `**User:** <@${interaction.user.id}>\n**Channel:** <#${ch.id}>\n**Reason:** ${reason}`, EMBER);
-                    return safeReply(interaction, { content: `✅ Ticket opened: <#${ch.id}>`, ephemeral: true });
+                        `**User:** <@${interaction.user.id}>\n**Channel:** <#${ch.id}>\n**Reason:** ${reason}`, LIME);
+                    return interaction.editReply({ content: `✅ Ticket created: <#${ch.id}>` }).catch(() => {});
                 } catch (e) {
                     console.error("[Void Hub] ticket create failed:", errMsg(e));
-                    return safeReply(interaction, { content: "❌ Could not create ticket. Check my permissions.", ephemeral: true });
+                    return interaction.editReply({ content: `❌ Could not create ticket: ${errMsg(e)}` }).catch(() => {});
                 }
             }
 
             if (interaction.commandName === "close") {
                 const ch = interaction.channel;
-                if (!ch.name.startsWith("ticket-")) return safeReply(interaction, { content: "❌ This is not a ticket channel.", ephemeral: true });
-                const canClose = isAdmin(interaction.member) || ch.permissionsFor?.(interaction.member)?.has?.(PermissionFlagsBits.SendMessages);
-                if (!canClose) return safeReply(interaction, { content: "❌ You can't close this ticket.", ephemeral: true });
+                if (!ch?.name?.startsWith("ticket-") && !isAdmin(interaction.member)) {
+                    return safeReply(interaction, { content: "❌ This is not a ticket channel.", ephemeral: true });
+                }
                 await safeReply(interaction, { content: "🔒 Closing ticket in 5 seconds..." });
                 setTimeout(() => safeDelete(ch).catch(() => {}), 5000);
                 await logAction(interaction.guild, "🔒 Ticket Closed",
@@ -2393,56 +2431,67 @@ client.on("interactionCreate", async (interaction) => {
 
             if (interaction.commandName === "trial") {
                 const u = getUser(interaction.user.id);
-                if (u.trialUsed) return safeReply(interaction, { content: "❌ You've already claimed your free trial.", ephemeral: true });
-                if (u.plan && u.planExpiresAt > Date.now()) return safeReply(interaction, { content: "❌ You already have an active plan. Trial is for new users only.", ephemeral: true });
+                if (u.trialUsed) {
+                    return safeReply(interaction, { content: "❌ You have already claimed your one-time free trial.", ephemeral: true });
+                }
+                if (u.plan && u.planExpiresAt > Date.now()) {
+                    return safeReply(interaction, { content: "⚠️ You already have an active paid plan.", ephemeral: true });
+                }
                 u.trialUsed = true;
                 u.plan = "silver";
                 u.planExpiresAt = Date.now() + 24 * 60 * 60 * 1000;
                 u.hwidSlots = 1;
                 saveDB();
                 bumpStat("trialClaims");
-                if (TRIAL_ROLE_ID) await safeRoleAdd(interaction.member, TRIAL_ROLE_ID);
-                const embed = new EmbedBuilder()
-                    .setColor(LIME).setTitle("🎁 Free Trial Activated")
-                    .setDescription(
-                        `Your **1-Day Silver Trial** is now active!\n\n` +
-                        `**Plan:** 🥈 Silver Trial · 1 Day · 1 HWID Slot\n` +
-                        `**Expires:** <t:${Math.floor(u.planExpiresAt / 1000)}:R>\n\n` +
-                        `Run \`/script\` to get the loadstring and \`/key\` for key steps.\n\n` +
-                        `💳 Upgrade to Silver (₹10) · Gold (₹30) · Platinum (₹100) via \`/buy\`.`
-                    )
-                    .setFooter({ text: `Void Hub ${VERSION} · Trial` }).setTimestamp();
-                await logAction(interaction.guild, "🎁 Trial Claimed", `**User:** <@${interaction.user.id}>`, LIME);
-                return safeReply(interaction, { embeds: [embed] });
+
+                if (TRIAL_ROLE_ID) {
+                    const member = interaction.member || await safeFetchMember(interaction.guild, interaction.user.id);
+                    if (member) await safeRoleAdd(member, TRIAL_ROLE_ID);
+                }
+                await logAction(interaction.guild, "🎁 Trial Claimed",
+                    `**User:** <@${interaction.user.id}> · 1-day trial activated`, PANDA);
+
+                return safeReply(interaction, {
+                    content: "🎁 **Free 1-Day Trial Activated!**\nRun `/key` to get your personal key link and script. Enjoy!",
+                    ephemeral: true,
+                });
             }
 
             if (interaction.commandName === "redeem") {
-                const code = (interaction.options.getString("code") || "").toUpperCase().trim();
-                if (!code) return safeReply(interaction, { content: "❌ Please provide a code.", ephemeral: true });
+                const code = (interaction.options.getString("code") || "").trim().toUpperCase();
                 const d = loadDB();
-                const c = d.redeemCodes[code];
-                if (!c) return safeReply(interaction, { content: "❌ Invalid code.", ephemeral: true });
-                if (c.expiresAt && c.expiresAt < Date.now()) return safeReply(interaction, { content: "❌ This code has expired.", ephemeral: true });
-                if (c.uses >= c.maxUses) return safeReply(interaction, { content: "❌ This code has reached its max uses.", ephemeral: true });
-                const u = getUser(interaction.user.id);
-                if (u.plan && u.planExpiresAt > Date.now() && u.plan === c.plan) {
-                    u.planExpiresAt += c.durationDays * 86400000;
-                } else {
-                    u.plan = c.plan;
-                    u.planExpiresAt = Date.now() + c.durationDays * 86400000;
-                    u.hwidSlots = c.hwidSlots;
+                const entry = d.redeemCodes[code];
+                if (!entry) {
+                    return safeReply(interaction, { content: "❌ Invalid promo code.", ephemeral: true });
                 }
-                c.uses++;
+                if (entry.expiresAt && entry.expiresAt < Date.now()) {
+                    return safeReply(interaction, { content: "⚠️ This promo code has expired.", ephemeral: true });
+                }
+                if (entry.usesLeft <= 0) {
+                    return safeReply(interaction, { content: "⚠️ This promo code has reached its maximum uses.", ephemeral: true });
+                }
+                if ((entry.usedBy || []).includes(interaction.user.id)) {
+                    return safeReply(interaction, { content: "⚠️ You have already redeemed this code.", ephemeral: true });
+                }
+                const plan = PLANS[entry.plan] || PLANS.silver;
+                const u = getUser(interaction.user.id);
+                const days = entry.durationDays || plan.daysNumber;
+                u.plan = plan.id;
+                u.planExpiresAt = Date.now() + days * 86400000;
+                u.hwidSlots = plan.hwidSlotsNumber;
+                entry.usesLeft -= 1;
+                entry.usedBy = entry.usedBy || [];
+                entry.usedBy.push(interaction.user.id);
                 saveDB();
                 bumpStat("redeemsUsed");
-                if (BUYER_ROLE_ID) await safeRoleAdd(interaction.member, BUYER_ROLE_ID);
-                const plan = PLANS[c.plan] || PLANS.silver;
-                await logAction(interaction.guild, "🎟 Code Redeemed",
-                    `**User:** <@${interaction.user.id}>\n**Code:** \`${code}\`\n**Plan:** ${plan.name}`, plan.color);
+
+                if (BUYER_ROLE_ID) {
+                    const member = interaction.member || await safeFetchMember(interaction.guild, interaction.user.id);
+                    if (member) await safeRoleAdd(member, BUYER_ROLE_ID);
+                }
+
                 return safeReply(interaction, {
-                    embeds: [new EmbedBuilder().setColor(plan.color).setTitle("🎉 Code Redeemed")
-                        .setDescription(`**Plan:** ${plan.emoji} ${plan.name}\n**Duration:** ${c.durationDays} Days\n**HWID Slots:** ${c.hwidSlots}\n**Expires:** <t:${Math.floor(u.planExpiresAt / 1000)}:R>`)
-                        .setFooter({ text: `Void Hub ${VERSION} · Redeem` })],
+                    content: `✅ Promo code redeemed! You now have **${plan.emoji} ${plan.name}** for **${days} day(s)**. Run \`/key\` to grab your script!`,
                     ephemeral: true,
                 });
             }
@@ -2450,29 +2499,31 @@ client.on("interactionCreate", async (interaction) => {
             if (interaction.commandName === "gencode") {
                 if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
                 const planId = interaction.options.getString("plan");
-                const maxUses = interaction.options.getInteger("uses");
+                const uses = interaction.options.getInteger("uses");
                 const durationDays = interaction.options.getInteger("duration_days");
                 const expiresInDays = interaction.options.getInteger("expires_in_days") || 7;
-                const plan = PLANS[planId];
-                if (!plan) return safeReply(interaction, { content: "❌ Invalid plan.", ephemeral: true });
+
                 const code = generateCode();
                 const d = loadDB();
                 d.redeemCodes[code] = {
-                    code, plan: planId, maxUses, uses: 0, durationDays,
-                    hwidSlots: plan.hwidSlotsNumber,
-                    createdBy: interaction.user.id, createdAt: Date.now(),
+                    code,
+                    plan: planId,
+                    usesLeft: uses,
+                    durationDays,
                     expiresAt: Date.now() + expiresInDays * 86400000,
+                    usedBy: [],
+                    createdAt: Date.now(),
+                    createdBy: interaction.user.id,
                 };
                 saveDB();
                 return safeReply(interaction, {
-                    content: `✅ Code generated: \`${code}\`\n**Plan:** ${plan.name} · **Uses:** ${maxUses} · **Duration:** ${durationDays} days · **Expires:** <t:${Math.floor(d.redeemCodes[code].expiresAt / 1000)}:R>`,
+                    content: `✅ Promo code generated:\n\`${code}\`\n**Plan:** ${PLANS[planId].name} · **Uses:** ${uses} · **Duration:** ${durationDays}d · **Expires in:** ${expiresInDays}d`,
                     ephemeral: true,
                 });
             }
 
             if (interaction.commandName === "suggest") {
-                const content = interaction.options.getString("content");
-                if (!content || content.trim().length === 0) return safeReply(interaction, { content: "❌ Suggestion cannot be empty.", ephemeral: true });
+                const content = interaction.options.getString("content").trim();
                 const d = loadDB();
                 const id = `S-${d.nextIds.suggestion++}`;
                 const s = {
@@ -2483,167 +2534,179 @@ client.on("interactionCreate", async (interaction) => {
                 };
                 d.suggestions[id] = s;
                 saveDB();
-                if (!SUGGESTION_CHANNEL_ID) return safeReply(interaction, { content: "✅ Suggestion saved (no suggestion channel configured).", ephemeral: true });
-                const ch = await safeFetchChannel(interaction.guild, SUGGESTION_CHANNEL_ID);
-                if (!ch) return safeReply(interaction, { content: "⚠️ Suggestion channel not found.", ephemeral: true });
-                const msg = await safeSend(ch, { embeds: [buildSuggestionEmbed(s)], components: suggestionButtons(s) });
-                if (msg) { s.messageId = msg.id; saveDB(); }
-                return safeReply(interaction, { content: `✅ Suggestion posted in <#${ch.id}>.`, ephemeral: true });
+                if (SUGGESTION_CHANNEL_ID) {
+                    const ch = await safeFetchChannel(interaction.guild, SUGGESTION_CHANNEL_ID);
+                    if (ch) {
+                        const msg = await safeSend(ch, { embeds: [buildSuggestionEmbed(s)], components: suggestionButtons(s) });
+                        if (msg) { s.messageId = msg.id; saveDB(); }
+                    }
+                }
+                return safeReply(interaction, { content: `✅ Suggestion \`${id}\` submitted. Thank you!`, ephemeral: true });
             }
 
             if (interaction.commandName === "faq") {
                 const embed = new EmbedBuilder()
-                    .setColor(LIME).setTitle("❓ Void Hub · FAQ")
+                    .setColor(PANDA)
+                    .setTitle("❓ Void Hub · Frequently Asked Questions")
                     .addFields(
-                        { name: "🔑 How do I get a key?", value: "Run `/key` or type `where key` / `kry` in chat — it sends the guide + URL to your DMs.", inline: false },
-                        { name: "🛡 How do I validate my key?", value: "Come to Discord and run `/validate` or type `validate my key` in chat — bot DMs your validity & remaining days/hours.", inline: false },
-                        { name: "🆓 Is it free?", value: "One-time **free trial** via `/trial` (1 day, 1 slot). Paid plans: Silver ₹10, Gold ₹30, Platinum ₹100. See `/buy`.", inline: false },
-                        { name: "⏱ How long do keys last?", value: "Silver 2 days · Gold 7 days · Platinum 21 days. Check `/profile` for your expiry.", inline: false },
-                        { name: "👥 How many accounts?", value: "Silver 3 · Gold 5 · Platinum 10 (HWID-locked slots).", inline: false },
-                        { name: "🛡 Is it safe?", value: "Yes — Knox Security + Panda Auth keep your key locked to your device.", inline: false },
-                        { name: "💳 Payment methods?", value: `UPI only → \`${UPI_ID}\`. Submit UTR via \`/payment\`.`, inline: false },
-                        { name: "🔁 Key expired?", value: "Renew via `/buy` or use a promo code via `/redeem`.", inline: false },
-                        { name: "💬 Need help?", value: `Open a ticket via \`/ticket\` or join ${DISCORD_INVITE}`, inline: false },
+                        { name: "How do I get my key?", value: "Run `/key` or simply ask in chat (e.g., \"where key?\") and the bot will DM your personal link.", inline: false },
+                        { name: "Why is my key half-encrypted?", value: "For your protection — the second half is hidden so others cannot steal or share your reference.", inline: false },
+                        { name: "How do I check validity?", value: "Run `/validate` or type \"validate my key\" in chat.", inline: false },
+                        { name: "Are keys free?", value: "Free Panda Auth keys are short-lived. Paid plans via `/buy` give longer access + more HWID slots.", inline: false },
+                        { name: "Hits stopped working?", value: "Run `/hitfix` for the quick 1-step fix.", inline: false },
+                        { name: "Need help?", value: `Open a ticket with \`/ticket\` or join ${DISCORD_INVITE}`, inline: false },
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · FAQ` }).setTimestamp();
-                return safeReply(interaction, { embeds: [embed] });
+                return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
             }
 
             if (interaction.commandName === "stats") {
                 const d = loadDB();
-                const users = Object.values(d.users);
-                const now = Date.now();
-                const active = users.filter((u) => u.plan && u.planExpiresAt > now).length;
+                const totalUsers = Object.keys(d.users).length;
+                const activeUsers = Object.values(d.users).filter((u) => u.plan && u.planExpiresAt > Date.now()).length;
                 const embed = new EmbedBuilder()
-                    .setColor(LIME).setTitle("📊 Void Hub · Bot Statistics")
+                    .setColor(LIME)
+                    .setTitle("📊 Void Hub · Bot Statistics")
                     .addFields(
-                        { name: "👥 Users", value: `Total: ${users.length}\nActive plans: ${active}`, inline: true },
-                        { name: "💳 Payments", value: `Submitted: ${d.stats.paymentsSubmitted}\nApproved: ${d.stats.paymentsApproved}\nRejected: ${d.stats.paymentsRejected}`, inline: true },
-                        { name: "🎫 Tickets", value: `${d.stats.ticketsOpened}`, inline: true },
-                        { name: "🤖 Auto-Replies", value: `${d.stats.autoRepliesSent}`, inline: true },
-                        { name: "🎁 Trials", value: `${d.stats.trialClaims}`, inline: true },
-                        { name: "🎟 Redeems", value: `${d.stats.redeemsUsed}`, inline: true },
-                        { name: "📡 Scans Posted", value: `${d.stats.scansPosted}`, inline: true },
-                        { name: "🔔 Bumps Detected", value: `${d.stats.bumpsDetected || 0}`, inline: true },
+                        { name: "👥 Users", value: `Total: \`${totalUsers}\` · Active Paid: \`${activeUsers}\``, inline: false },
+                        { name: "💳 Payments", value: `Submitted: \`${d.stats.paymentsSubmitted}\` · Approved: \`${d.stats.paymentsApproved}\` · Rejected: \`${d.stats.paymentsRejected}\``, inline: false },
+                        { name: "🎫 Tickets / Trials / Redeems", value: `Tickets: \`${d.stats.ticketsOpened}\` · Trials: \`${d.stats.trialClaims}\` · Redeems: \`${d.stats.redeemsUsed}\``, inline: false },
+                        { name: "📡 Scanner / Bumps", value: `Scans: \`${d.stats.scansPosted}\` · Bumps: \`${d.stats.bumpsDetected}\``, inline: false },
+                        { name: "⏱️ Uptime", value: `\`${formatRemaining(process.uptime() * 1000)}\``, inline: true },
+                        { name: "📌 Version", value: `\`${VERSION}\``, inline: true },
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Stats` }).setTimestamp();
-                return safeReply(interaction, { embeds: [embed] });
+                return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
 
             if (interaction.commandName === "history") {
                 const u = getUser(interaction.user.id);
-                const list = (u.payments || []).slice(-10).reverse();
-                if (list.length === 0) {
-                    return safeReply(interaction, { content: "🧾 You have no payment submissions yet.", ephemeral: true });
+                const payments = (u.payments || []).slice(-10).reverse();
+                if (!payments.length) {
+                    return safeReply(interaction, { content: "📭 You have no payment history yet.", ephemeral: true });
                 }
-                const lines = list.map((p) => {
-                    const plan = PLANS[p.planId] || PLANS.silver;
+                const lines = payments.map((p) => {
+                    const pl = PLANS[p.planId] || PLANS.silver;
                     const icon = p.status === "approved" ? "✅" : p.status === "rejected" ? "❌" : "⏳";
-                    return `${icon} \`${p.id}\` · ${plan.name} · \`${p.utr}\` · <t:${Math.floor(p.submittedAt / 1000)}:R>`;
+                    return `${icon} \`${p.id}\` · ${pl.emoji} ${pl.name} (${pl.price}) · UTR: \`${p.utr}\` · <t:${Math.floor(p.submittedAt / 1000)}:R>`;
                 });
                 const embed = new EmbedBuilder()
-                    .setColor(EMBER).setTitle("🧾 Void Hub · Payment History")
+                    .setColor(EMBER)
+                    .setTitle("🧾 Your Payment History")
                     .setDescription(lines.join("\n"))
-                    .setFooter({ text: `Void Hub ${VERSION} · Last 10 payments` }).setTimestamp();
+                    .setFooter({ text: `Void Hub ${VERSION} · History` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
 
             if (interaction.commandName === "vouch") {
                 const rating = interaction.options.getInteger("rating");
-                const msg = interaction.options.getString("message");
+                const msg = interaction.options.getString("message").trim();
                 const u = getUser(interaction.user.id);
-                u.vouches.push({ rating, message: msg, at: Date.now() });
+                const vouch = { rating, message: msg, at: Date.now() };
+                u.vouches.push(vouch);
                 saveDB();
+
+                const stars = "⭐".repeat(Math.max(1, Math.min(5, rating)));
+                const embed = new EmbedBuilder()
+                    .setColor(GOLD)
+                    .setTitle("🌟 New Void Hub Vouch")
+                    .setDescription(`> ${msg}`)
+                    .addFields(
+                        { name: "User", value: `<@${interaction.user.id}>`, inline: true },
+                        { name: "Rating", value: stars, inline: true },
+                    )
+                    .setFooter({ text: `Void Hub ${VERSION} · Vouch` }).setTimestamp();
+
                 if (VOUCH_CHANNEL_ID) {
                     const ch = await safeFetchChannel(interaction.guild, VOUCH_CHANNEL_ID);
-                    if (ch) {
-                        const stars = "⭐".repeat(Math.max(1, Math.min(5, rating)));
-                        const embed = new EmbedBuilder()
-                            .setColor(GOLD).setTitle("🌟 New Vouch")
-                            .setDescription(`> ${msg}`)
-                            .addFields(
-                                { name: "User", value: `<@${interaction.user.id}>`, inline: true },
-                                { name: "Rating", value: `${stars} (${rating}/5)`, inline: true },
-                            )
-                            .setFooter({ text: `Void Hub ${VERSION} · Vouch` }).setTimestamp();
-                        await safeSend(ch, { embeds: [embed] });
-                    }
+                    if (ch) await safeSend(ch, { embeds: [embed] });
                 }
-                return safeReply(interaction, { content: "✅ Thank you for your vouch!", ephemeral: true });
+                return safeReply(interaction, { content: "✅ Thank you for your vouch! ❤️", ephemeral: true });
             }
 
             if (interaction.commandName === "announce") {
                 if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
-                const msg = interaction.options.getString("message");
+                const text = interaction.options.getString("message");
                 const pingEveryone = interaction.options.getBoolean("ping_everyone") || false;
-                let ch = interaction.channel;
-                if (ANNOUNCE_CHANNEL_ID) {
-                    const found = await safeFetchChannel(interaction.guild, ANNOUNCE_CHANNEL_ID);
-                    if (found) ch = found;
-                }
+
+                let targetCh = null;
+                if (ANNOUNCE_CHANNEL_ID) targetCh = await safeFetchChannel(interaction.guild, ANNOUNCE_CHANNEL_ID);
+                if (!targetCh) targetCh = interaction.channel;
+
                 const embed = new EmbedBuilder()
-                    .setColor(EMBER).setTitle("📢 Void Hub Announcement")
-                    .setDescription(msg)
+                    .setColor(EMBER)
+                    .setTitle("📢 Void Hub Announcement")
+                    .setDescription(text)
                     .setFooter({ text: `Void Hub ${VERSION} · Announcement` }).setTimestamp();
-                await safeSend(ch, {
+
+                await safeSend(targetCh, {
                     content: pingEveryone ? "@everyone" : undefined,
                     embeds: [embed],
                     allowedMentions: { parse: pingEveryone ? ["everyone"] : [] },
                 });
-                return safeReply(interaction, { content: `✅ Announcement posted in <#${ch.id}>.`, ephemeral: true });
+                return safeReply(interaction, { content: `✅ Announcement sent to <#${targetCh.id}>.`, ephemeral: true });
             }
 
             if (interaction.commandName === "ping") {
-                const ws = Math.round(client.ws.ping);
-                const t0 = Date.now();
-                await safeDefer(interaction);
-                const rt = Date.now() - t0;
-                return interaction.editReply({ content: `🏓 Pong!\n**Gateway:** \`${ws}ms\`\n**Roundtrip:** \`${rt}ms\`` }).catch(() => {});
+                const wsPing = client.ws.ping;
+                const embed = new EmbedBuilder()
+                    .setColor(wsPing < 150 ? KNOX : PANDA)
+                    .setTitle("🏓 Pong!")
+                    .setDescription(`WebSocket Latency: \`${wsPing}ms\`\nRoundtrip: calculating...`)
+                    .setFooter({ text: `Void Hub ${VERSION}` });
+                const sent = await safeReply(interaction, { embeds: [embed], ephemeral: true });
+                const rt = sent ? Math.max(0, Date.now() - sent.createdTimestamp) : 0;
+                embed.setDescription(`WebSocket Latency: \`${wsPing}ms\`\nRoundtrip: \`${rt}ms\``);
+                await safeEdit(sent, { embeds: [embed] }).catch(() => {});
+                return;
             }
 
             if (interaction.commandName === "config") {
                 if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
-                const d = loadDB();
-                const bumpCh = d.bumpConfig?.[interaction.guild.id]?.channelId || BUMP_REMINDER_CHANNEL_ID || "not set";
                 const embed = new EmbedBuilder()
-                    .setColor(INK).setTitle("⚙️ Void Hub · Configuration")
+                    .setColor(INK)
+                    .setTitle("⚙️ Void Hub · Configuration")
                     .addFields(
-                        { name: "Version", value: VERSION, inline: true },
-                        { name: "Guild Scope", value: GUILD_ID ? `\`${GUILD_ID}\`` : "Global", inline: true },
-                        { name: "Components V2", value: V2 ? "Enabled" : "Fallback embeds", inline: true },
-                        { name: "Payment Channel", value: PAYMENT_CHANNEL_ID ? `<#${PAYMENT_CHANNEL_ID}>` : "not set", inline: true },
-                        { name: "Log Channel", value: LOG_CHANNEL_ID ? `<#${LOG_CHANNEL_ID}>` : "not set", inline: true },
-                        { name: "Scan Channel", value: `<#${SCAN_CHANNEL_ID}>`, inline: true },
-                        { name: "Bump Reminder Channel", value: /^\d+$/.test(String(bumpCh)) ? `<#${bumpCh}>` : String(bumpCh), inline: true },
-                        { name: "Bump Role", value: BUMP_ROLE_ID ? `<@&${BUMP_ROLE_ID}>` : "not set", inline: true },
-                        { name: "HTTP Webhook", value: `Port \`${HTTP_PORT}\``, inline: true },
+                        { name: "Version / Founder", value: `${VERSION} · \`${FOUNDER}\` · Manager \`${MANAGER}\``, inline: false },
+                        { name: "Channels", value: `Payment: <#${PAYMENT_CHANNEL_ID}>\nScanner: <#${SCAN_CHANNEL_ID}>\nStatus: <#${STATUS_CHANNEL_ID}>\nLogs: ${LOG_CHANNEL_ID ? `<#${LOG_CHANNEL_ID}>` : "Not set"}`, inline: false },
+                        { name: "Roles", value: `Admin: ${ADMIN_ROLE_ID ? `<@&${ADMIN_ROLE_ID}>` : "Perm-based"}\nBuyer: ${BUYER_ROLE_ID ? `<@&${BUYER_ROLE_ID}>` : "Not set"}\nTrial: ${TRIAL_ROLE_ID ? `<@&${TRIAL_ROLE_ID}>` : "Not set"}\nBump: ${BUMP_ROLE_ID ? `<@&${BUMP_ROLE_ID}>` : "Not set"}`, inline: false },
+                        { name: "Services", value: `Panda Service: \`${PANDA_SERVICE_ID}\`\nHTTP Port: \`${HTTP_PORT}\`\nScanner Poller: ${SCANNER_API_URL ? "Enabled" : "Disabled"}`, inline: false },
                     )
-                    .setFooter({ text: `Void Hub ${VERSION} · Admin Config` }).setTimestamp();
+                    .setFooter({ text: `Void Hub ${VERSION} · Config` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
 
             if (interaction.commandName === "online") {
-                const lines = [];
-                for (const [role, cfg] of Object.entries(ONLINE_TRACKER)) {
-                    const st = lastStatus.get(cfg.id) || "unknown";
-                    lines.push(`**${role === "developer" ? "👑 Developer" : "🛡 Manager"}** (\`${cfg.username}\`): \`${st}\``);
-                }
+                const devCfg = ONLINE_TRACKER.developer;
+                const mgrCfg = ONLINE_TRACKER.manager;
+                const findStatus = (cfg) => {
+                    for (const g of client.guilds.cache.values()) {
+                        const m = g.members.cache.find((x) =>
+                            (cfg.id && x.id === cfg.id) || x.user.username.toLowerCase() === cfg.username
+                        );
+                        if (m) return m.presence?.status || lastStatus.get(m.id) || "offline";
+                    }
+                    return "offline";
+                };
+                const devSt = findStatus(devCfg);
+                const mgrSt = findStatus(mgrCfg);
+                const fmt = (s) => (s === "offline" ? "🔴 Offline" : `🟢 Online (${s})`);
                 const embed = new EmbedBuilder()
-                    .setColor(KNOX).setTitle("🟢 Void Hub · Staff Presence")
-                    .setDescription(lines.join("\n"))
+                    .setColor(devSt !== "offline" ? GOLD : INK)
+                    .setTitle("👀 Staff Presence")
+                    .addFields(
+                        { name: "👑 Developer", value: `\`${FOUNDER}\` — ${fmt(devSt)}`, inline: false },
+                        { name: "🛡 Server Manager", value: `\`${MANAGER}\` — ${fmt(mgrSt)}`, inline: false },
+                    )
                     .setFooter({ text: `Void Hub ${VERSION} · Presence` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
-
-            return safeReply(interaction, { content: "❌ Unknown command.", ephemeral: true });
         }
     } catch (e) {
         console.error("[Void Hub] interactionCreate failed:", errMsg(e));
-        try {
-            if (interaction?.isRepliable?.() && !interaction.replied && !interaction.deferred) {
-                await interaction.reply({ content: `⚠️ Error: ${errMsg(e)}`, ephemeral: true });
-            }
-        } catch { /* ignore */ }
+        if (interaction?.isRepliable?.()) {
+            await safeReply(interaction, { content: `❌ Something went wrong: ${errMsg(e)}`, ephemeral: true }).catch(() => {});
+        }
     }
 });
 
@@ -2651,10 +2714,9 @@ client.on("interactionCreate", async (interaction) => {
 //  LOGIN
 // ─────────────────────────────────────────────────────────────
 if (!TOKEN) {
-    console.error("[Void Hub] ❌ TOKEN is missing in .env — cannot start.");
+    console.error("[Void Hub] ❌ TOKEN is missing in environment (.env)");
     process.exit(1);
 }
-
 client.login(TOKEN).catch((e) => {
     console.error("[Void Hub] ❌ Login failed:", errMsg(e));
     process.exit(1);

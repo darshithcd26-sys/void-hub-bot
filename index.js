@@ -1,16 +1,16 @@
 // index.js — Void Hub Discord Bot · Beyond the Limits · v2.0.0 (Reworked Edition)
-// Merged with Quantum System "Update Log" visual style + animated reveal.
+// Merged with the "Update Log" visual card + animated reveal.
 // Original features preserved: beginner-friendly key flow, presence tracking,
 // exception handling, atomic DB, tickets, trials, redeem codes, suggestions,
 // payment approval, anti-scam, audit logs.
 //
-// NEW in v2.0.0:
+// v2.0.0:
 //   • Animated "Update Log" card (banner → title → meta → sections → how-to → buttons)
 //   • Components V2 container (purple accent bar, media gallery, separators)
 //     with automatic fallback to classic embeds on older discord.js builds.
 //   • Update Log buttons: Suggestion / Report / Get Script / Buy Permanent Key
 //   • /updatelog and /postupdate slash commands
-//   • GIF banner support for real animation (set UPDATE_BANNER_URL to a .gif)
+//   • Verbose command registration logs (so you can see exactly what Discord received)
 require("dotenv").config();
 const http = require("http");
 const fs = require("fs");
@@ -70,11 +70,19 @@ const TRIAL_ROLE_ID = process.env.TRIAL_ROLE_ID || null;
 const STATUS_CHANNEL_ID = process.env.STATUS_CHANNEL_ID || "1586039687338795205";
 const UPDATE_LOG_CHANNEL_ID = process.env.UPDATE_LOG_CHANNEL_ID || null;
 
-// Animation / update-log visuals (replace with your own GIF + icon URLs)
-const UPDATE_BANNER_URL = process.env.UPDATE_BANNER_URL || "https://i.imgur.com/8Q6Yb3K.gif"; // GIF → animates
-const UPDATE_ICON_URL = process.env.UPDATE_ICON_URL || "https://i.imgur.com/6f1kZ0H.png";
+// ── Update Log visuals ──
+// Banner — animated GIF (purple void theme). Swap in your own GIF URL anytime.
+const UPDATE_BANNER_URL = process.env.UPDATE_BANNER_URL
+    || "https://media.giphy.com/media/l0HlTy9x8FZo0XO1i/giphy.gif";
+
+// Small icon shown next to the metadata line (crystal/diamond style)
+const UPDATE_ICON_URL = process.env.UPDATE_ICON_URL
+    || "https://cdn-icons-png.flaticon.com/512/3135/3135715.png";
+
+// Author shown in "by @reily_doodles"
 const UPDATE_AUTHOR_ID = process.env.UPDATE_AUTHOR_ID || null;
-const UPDATE_AUTHOR_TAG = process.env.UPDATE_AUTHOR_TAG || "flazhygg";
+const UPDATE_AUTHOR_TAG = process.env.UPDATE_AUTHOR_TAG || "reily_doodles";
+
 const UPDATE_ACCENT = 0x7C3AED; // purple accent bar
 
 const EMBER = 0xE8503A;
@@ -101,15 +109,15 @@ const LOADSTRING =
     'loadstring(game:HttpGet("https://raw.githubusercontent.com/darshithcd26-sys/VOID-HUB/refs/heads/main/MAIN"))()';
 
 // ─────────────────────────────────────────────────────────────
-//  UPDATE LOG DATA (mirrors the "Quantum System" card)
+//  UPDATE LOG DATA
 // ─────────────────────────────────────────────────────────────
 const LATEST_UPDATE = {
     id: "latest",
     project: "API",
     version: VERSION,
     date: "31 December 2026",
-    authorTag: UPDATE_AUTHOR_TAG,
-    authorId: UPDATE_AUTHOR_ID,
+    authorTag: UPDATE_AUTHOR_TAG, // "reily_doodles"
+    authorId: UPDATE_AUTHOR_ID,   // null → renders as @reily_doodles
     banner: UPDATE_BANNER_URL,
     icon: UPDATE_ICON_URL,
     accent: UPDATE_ACCENT,
@@ -588,7 +596,7 @@ const SCAM_PATTERNS = [
 ];
 
 // ─────────────────────────────────────────────────────────────
-//  EMBED BUILDERS (original)
+//  EMBED BUILDERS
 // ─────────────────────────────────────────────────────────────
 function baseEmbed(title, description) {
     return new EmbedBuilder()
@@ -745,7 +753,7 @@ function buildKeyGuideEmbed(entry) {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  UPDATE LOG — COMPONENTS V2 BUILDER (exact card style)
+//  UPDATE LOG — COMPONENTS V2 BUILDER
 // ─────────────────────────────────────────────────────────────
 function updateButtonRows(log) {
     const id = log.id || "latest";
@@ -769,7 +777,6 @@ function updateMetaLine(log) {
 function buildUpdateContainer(log, stage = 99) {
     const c = new V2.ContainerBuilder().setAccentColor(log.accent);
 
-    // 1. Banner (Media Gallery) — top of card, animates if GIF
     if (log.banner) {
         c.addMediaGalleryComponents(
             new V2.MediaGalleryBuilder().addItems(
@@ -778,15 +785,12 @@ function buildUpdateContainer(log, stage = 99) {
         );
     }
 
-    // 2. Project title
     c.addTextDisplayComponents(new V2.TextDisplayBuilder().setContent(`## ${log.project}`));
 
-    // 3. Metadata line
     if (stage >= 1) {
         c.addTextDisplayComponents(new V2.TextDisplayBuilder().setContent(updateMetaLine(log)));
     }
 
-    // 4. Sections
     if (stage >= 2) {
         c.addSeparatorComponents(new V2.SeparatorBuilder());
         for (const s of log.sections) {
@@ -799,7 +803,6 @@ function buildUpdateContainer(log, stage = 99) {
         }
     }
 
-    // 5. How to get it
     if (stage >= 3) {
         c.addSeparatorComponents(new V2.SeparatorBuilder());
         c.addTextDisplayComponents(
@@ -807,7 +810,6 @@ function buildUpdateContainer(log, stage = 99) {
         );
     }
 
-    // 6. Buttons
     if (stage >= 4) {
         const rows = updateButtonRows(log);
         c.addActionRowComponents(rows[0], rows[1]);
@@ -864,10 +866,6 @@ function updatePayload(log, stage) {
     };
 }
 
-/**
- * Reveals the update card in stages: banner → meta → sections → how-to → buttons.
- * Works with a TextChannel or a ChatInputCommandInteraction.
- */
 async function animateUpdateLog(target, log) {
     const isInteraction = typeof target.editReply === "function";
 
@@ -896,7 +894,6 @@ async function animateUpdateLog(target, log) {
         }
     };
 
-    // Stage 0 — banner + title appears
     let msg = null;
     if (!isInteraction) {
         msg = await sendStage(0);
@@ -905,7 +902,6 @@ async function animateUpdateLog(target, log) {
         await sendStage(0);
     }
 
-    // Progressive reveal
     await sleep(650);
     await editStage(1, msg);
 
@@ -922,18 +918,32 @@ async function animateUpdateLog(target, log) {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  REGISTER COMMANDS
+//  REGISTER COMMANDS (verbose)
 // ─────────────────────────────────────────────────────────────
 async function registerCommands() {
+    const rest = new REST({ version: "10" }).setToken(TOKEN);
+    const scope = GUILD_ID ? `guild ${GUILD_ID}` : "global";
+    const route = GUILD_ID
+        ? Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID)
+        : Routes.applicationCommands(CLIENT_ID);
+
+    console.log(`[Void Hub] registering ${commands.length} commands (${scope})...`);
+    console.log(`[Void Hub] CLIENT_ID: ${CLIENT_ID}`);
+    console.log(`[Void Hub] command names: ${commands.map((c) => c.name).join(", ")}`);
+
     try {
-        const rest = new REST({ version: "10" }).setToken(TOKEN);
-        const route = GUILD_ID
-            ? Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID)
-            : Routes.applicationCommands(CLIENT_ID);
-        await rest.put(route, { body: commands });
-        console.log(`[Void Hub] slash commands registered ${GUILD_ID ? `to guild ${GUILD_ID}` : "globally"}`);
+        const result = await rest.put(route, { body: commands });
+        console.log(`[Void Hub] ✅ ${result.length} commands registered (${scope})`);
+        console.log(`[Void Hub] → ${result.map((c) => "/" + c.name).join(" ")}`);
+        return result;
     } catch (e) {
-        console.error("[Void Hub] command registration failed:", errMsg(e));
+        console.error(`[Void Hub] ❌ registration failed (${scope}):`, errMsg(e));
+        if (e.code === 50001) console.error("[Void Hub] → Bot missing access. Re-invite with the applications.commands scope.");
+        if (e.code === 50013) console.error("[Void Hub] → Missing permissions in guild.");
+        if (e.code === 10002) console.error("[Void Hub] → Unknown application/guild. CLIENT_ID or GUILD_ID is wrong.");
+        if (e.code === 30032) console.error("[Void Hub] → Hit max command count.");
+        if (e.code === 401) console.error("[Void Hub] → Bad TOKEN.");
+        return null;
     }
 }
 
@@ -1016,6 +1026,7 @@ client.once("ready", async () => {
     console.log(`[Void Hub] Status channel: ${STATUS_CHANNEL_ID}`);
     console.log(`[Void Hub] Update log channel: ${UPDATE_LOG_CHANNEL_ID || "not set"}`);
     console.log(`[Void Hub] Components V2: ${V2 ? "ENABLED" : "fallback embeds"}`);
+    console.log(`[Void Hub] Update log author: @${UPDATE_AUTHOR_TAG}`);
     console.log(`[Void Hub] Plans: Silver ₹10 · Gold ₹30 · Platinum ₹100`);
     console.log("─".repeat(60));
 
@@ -1024,6 +1035,16 @@ client.once("ready", async () => {
     } catch (e) { console.error("[Void Hub] setActivity failed:", errMsg(e)); }
 
     await registerCommands();
+
+    // Confirm what Discord actually has registered
+    try {
+        const existing = await client.application.commands.fetch();
+        console.log(`[Void Hub] Discord currently sees: ${existing.size} commands`);
+        console.log(`[Void Hub] → ${[...existing.values()].map((c) => "/" + c.name).join(" ")}`);
+    } catch (e) {
+        console.warn("[Void Hub] could not fetch application commands:", errMsg(e));
+    }
+
     await refreshHealth();
 
     try { setInterval(() => refreshHealth().catch(() => {}), 5 * 60 * 1000); }
@@ -1195,7 +1216,6 @@ client.on("interactionCreate", async (interaction) => {
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()], ephemeral: true });
             }
 
-            // "buy" is a Link button, so no handler needed
             return safeReply(interaction, { content: "💳 Use the Buy Permanent Key link button.", ephemeral: true });
         }
 
@@ -1336,7 +1356,6 @@ client.on("interactionCreate", async (interaction) => {
 
             // ══════════ UPDATE LOG COMMANDS ══════════
             if (interaction.commandName === "updatelog" || interaction.commandName === "changelog") {
-                // Animated card directly in the interaction response
                 return animateUpdateLog(interaction, LATEST_UPDATE);
             }
 
@@ -1766,6 +1785,7 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "Trial Role", value: TRIAL_ROLE_ID ? fmt(TRIAL_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Developer Tracking", value: ONLINE_TRACKER.developer.id ? `ID: \`${ONLINE_TRACKER.developer.id}\`` : `Username: \`${ONLINE_TRACKER.developer.username}\``, inline: true },
                         { name: "Manager Tracking", value: ONLINE_TRACKER.manager.id ? `ID: \`${ONLINE_TRACKER.manager.id}\`` : `Username: \`${ONLINE_TRACKER.manager.username}\``, inline: true },
+                        { name: "Update Log Author", value: `@${UPDATE_AUTHOR_TAG}`, inline: true },
                         { name: "Components V2", value: V2 ? "✅ Enabled" : "⚠️ Fallback embeds", inline: true },
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Config` }).setTimestamp();

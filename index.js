@@ -1,16 +1,10 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v2.0.0 (Reworked Edition)
-// Merged with the "Update Log" visual card + animated reveal.
-// Original features preserved: beginner-friendly key flow, presence tracking,
-// exception handling, atomic DB, tickets, trials, redeem codes, suggestions,
-// payment approval, anti-scam, audit logs.
-//
-// v2.0.0:
-//   • Animated "Update Log" card (banner → title → meta → sections → how-to → buttons)
-//   • Components V2 container (purple accent bar, media gallery, separators)
-//     with automatic fallback to classic embeds on older discord.js builds.
-//   • Update Log buttons: Suggestion / Report / Get Script / Buy Permanent Key
-//   • /updatelog and /postupdate slash commands
-//   • Verbose command registration logs (so you can see exactly what Discord received)
+// index.js — Void Hub Discord Bot · Beyond the Limits · v2.1.0
+// Includes:
+//   • Animated Update Log card (@reily_doodles, new banner/icon)
+//   • Real-time TukTuk / Prehistoric Island Scanner embeds → channel 1587514156175851561
+//   • HTTP webhook (/tuktuk, /api/scan) + optional SCANNER_API_URL poller
+//   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
+//     suggestions, presence alerts, anti-scam, atomic DB, verbose command registration.
 require("dotenv").config();
 const http = require("http");
 const fs = require("fs");
@@ -68,22 +62,21 @@ const SUGGESTION_CHANNEL_ID = process.env.SUGGESTION_CHANNEL_ID || null;
 const BUYER_ROLE_ID = process.env.BUYER_ROLE_ID || null;
 const TRIAL_ROLE_ID = process.env.TRIAL_ROLE_ID || null;
 const STATUS_CHANNEL_ID = process.env.STATUS_CHANNEL_ID || "1586039687338795205";
+
+// ── Real-time Scanner Channel (from your screenshot requirement) ──
+const SCAN_CHANNEL_ID = process.env.SCAN_CHANNEL_ID || "1587514156175851561";
+const SCAN_SECRET = process.env.SCAN_SECRET || "voidhub";
+const SCANNER_API_URL = process.env.SCANNER_API_URL || null; // optional external scanner feed
 const UPDATE_LOG_CHANNEL_ID = process.env.UPDATE_LOG_CHANNEL_ID || null;
 
 // ── Update Log visuals ──
-// Banner — animated GIF (purple void theme). Swap in your own GIF URL anytime.
 const UPDATE_BANNER_URL = process.env.UPDATE_BANNER_URL
     || "https://media.giphy.com/media/l0HlTy9x8FZo0XO1i/giphy.gif";
-
-// Small icon shown next to the metadata line (crystal/diamond style)
 const UPDATE_ICON_URL = process.env.UPDATE_ICON_URL
     || "https://cdn-icons-png.flaticon.com/512/3135/3135715.png";
-
-// Author shown in "by @reily_doodles"
 const UPDATE_AUTHOR_ID = process.env.UPDATE_AUTHOR_ID || null;
 const UPDATE_AUTHOR_TAG = process.env.UPDATE_AUTHOR_TAG || "reily_doodles";
-
-const UPDATE_ACCENT = 0x7C3AED; // purple accent bar
+const UPDATE_ACCENT = 0x7C3AED;
 
 const EMBER = 0xE8503A;
 const INK = 0x14110F;
@@ -93,8 +86,9 @@ const PANDA = 0xF59E0B;
 const SILVER = 0xC0C0C0;
 const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
+const SCAN_ORANGE = 0xF97316; // orange accent from TukTuk screenshot
 
-const VERSION = "v2.0.0";
+const VERSION = "v2.1.0";
 const FOUNDER = "riely_doodle";
 const MANAGER = "xravan7180";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
@@ -116,8 +110,8 @@ const LATEST_UPDATE = {
     project: "API",
     version: VERSION,
     date: "31 December 2026",
-    authorTag: UPDATE_AUTHOR_TAG, // "reily_doodles"
-    authorId: UPDATE_AUTHOR_ID,   // null → renders as @reily_doodles
+    authorTag: UPDATE_AUTHOR_TAG,
+    authorId: UPDATE_AUTHOR_ID,
     banner: UPDATE_BANNER_URL,
     icon: UPDATE_ICON_URL,
     accent: UPDATE_ACCENT,
@@ -188,7 +182,7 @@ const PLANS = {
 };
 
 const SCRIPTS = [
-    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.0.0" },
+    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.1.0" },
 ];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
@@ -314,6 +308,7 @@ const DEFAULT_DATA = {
         autoRepliesSent: 0,
         trialClaims: 0,
         redeemsUsed: 0,
+        scansPosted: 0,
     },
     nextIds: { suggestion: 1 },
 };
@@ -429,6 +424,140 @@ async function logAction(guild, title, description, color = EMBER) {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  REAL-TIME TUKTUK / EVENT SCANNER EMBED
+// ─────────────────────────────────────────────────────────────
+const recentScans = new Map(); // key -> timestamp (dedupe)
+
+function buildJoinScript(placeId, jobId) {
+    return `game:GetService("TeleportService"):TeleportToPlaceInstance(${placeId}, "${jobId}", game.Players.LocalPlayer)`;
+}
+
+function buildTuktukEmbed(data = {}) {
+    const title = data.title || "Prehistoric Island Spawned";
+    const emoji = data.emoji || "🏝️";
+    const eventKey = data.eventKey || data.key || "prehistoric";
+    const sea = data.sea || "Sea 3";
+    const players = data.players || "10/12";
+    const timeOfDay = data.timeOfDay || data.time || "Night";
+    const distance = data.distance || data.distanceFromTiki || "0m";
+    const jobId = data.jobId || data.job_id || "unknown-job-id";
+    const placeId = data.placeId || data.place_id || "100117331123089";
+    const tuktukCode = data.tuktukCode || data.code || data.arkxiCode || "no-code";
+    const joinScript = data.joinScript || buildJoinScript(placeId, jobId);
+
+    const embed = new EmbedBuilder()
+        .setColor(SCAN_ORANGE)
+        .setTitle(`${emoji} ${title}`)
+        .setDescription(
+            "**Event & Server Info**\n" +
+            `**Event Key:** \`${eventKey}\`\n` +
+            `**Sea:** ${sea}\n` +
+            `**Players:** \`${players}\`\n` +
+            `**Time of Day:** ${timeOfDay}\n` +
+            `**Distance from Tiki:** \`${distance}\``
+        )
+        .addFields(
+            {
+                name: "JobId",
+                value: "```\n" + jobId + "\n```",
+                inline: true,
+            },
+            {
+                name: "PlaceId",
+                value: "```\n" + placeId + "\n```",
+                inline: true,
+            },
+            {
+                name: "TukTuk/Arkxi-Code",
+                value: "```\n" + tuktukCode + "\n```",
+                inline: false,
+            },
+            {
+                name: "Join Script",
+                value: "```lua\n" + joinScript + "\n```",
+                inline: false,
+            }
+        )
+        .setFooter({
+            text: `Void Hub · TukTuk Scanner • Key: ${eventKey}`,
+        })
+        .setTimestamp();
+
+    return embed;
+}
+
+async function postTuktukScan(data = {}, opts = {}) {
+    const dedupeKey = `${data.jobId || data.job_id || ""}:${data.tuktukCode || data.code || ""}:${data.eventKey || data.key || ""}`;
+    const now = Date.now();
+    const DEDUPE_MS = opts.dedupeMs ?? 10 * 60 * 1000; // 10 min default
+
+    if (!opts.force && dedupeKey.replace(/:/g, "").length > 0) {
+        const last = recentScans.get(dedupeKey) || 0;
+        if (now - last < DEDUPE_MS) {
+            console.log("[Void Hub] duplicate scan skipped:", dedupeKey);
+            return { skipped: true, reason: "duplicate" };
+        }
+        recentScans.set(dedupeKey, now);
+        // cleanup old entries
+        if (recentScans.size > 500) {
+            for (const [k, t] of recentScans) {
+                if (now - t > DEDUPE_MS * 2) recentScans.delete(k);
+            }
+        }
+    }
+
+    const targetId = opts.channelId || data.channelId || SCAN_CHANNEL_ID;
+    let ch = null;
+
+    for (const g of client.guilds.cache.values()) {
+        ch = await safeFetchChannel(g, targetId);
+        if (ch) break;
+    }
+
+    if (!ch || !ch.isTextBased?.()) {
+        console.error(`[Void Hub] ❌ Scan channel ${targetId} not found or not text-based.`);
+        return { ok: false, error: "channel_not_found" };
+    }
+
+    const embed = buildTuktukEmbed(data);
+    const sent = await safeSend(ch, { embeds: [embed] });
+    if (sent) {
+        bumpStat("scansPosted");
+        console.log(`[Void Hub] ✅ TukTuk scan posted to ${targetId}`);
+        return { ok: true, messageId: sent.id };
+    }
+    return { ok: false, error: "send_failed" };
+}
+
+// Optional external scanner API poller
+let scannerPollTimer = null;
+async function pollScannerApiOnce() {
+    if (!SCANNER_API_URL) return;
+    try {
+        const res = await fetchWithTimeout(SCANNER_API_URL, { method: "GET" }, 6000);
+        if (!res.ok) return;
+        const json = await res.json();
+        const items = Array.isArray(json) ? json : (json.events || json.scans || (json.data ? [json.data] : [json]));
+        for (const item of items) {
+            if (item && (item.jobId || item.job_id)) {
+                await postTuktukScan(item);
+            }
+        }
+    } catch (e) {
+        console.error("[Void Hub] scanner API poll failed:", errMsg(e));
+    }
+}
+
+function startScannerPoller() {
+    if (!SCANNER_API_URL) return;
+    if (scannerPollTimer) return;
+    console.log(`[Void Hub] Scanner API poller started: ${SCANNER_API_URL}`);
+    scannerPollTimer = setInterval(() => {
+        pollScannerApiOnce().catch(() => {});
+    }, 5000);
+}
+
+// ─────────────────────────────────────────────────────────────
 //  ONLINE STATUS NOTIFIER
 // ─────────────────────────────────────────────────────────────
 async function notifyOnlineStatus(guild, message) {
@@ -509,6 +638,16 @@ const commands = [
     new SlashCommandBuilder().setName("updatelog").setDescription("View the latest Void Hub update log (animated card)"),
     new SlashCommandBuilder().setName("postupdate").setDescription("(Admin) Post the latest animated update log")
         .addChannelOption((o) => o.setName("channel").setDescription("Channel to post in (optional)").setRequired(false)),
+    new SlashCommandBuilder().setName("tuktuk").setDescription("(Admin) Post a live TukTuk/Prehistoric scanner embed")
+        .addStringOption((o) => o.setName("job_id").setDescription("Roblox JobId").setRequired(true))
+        .addStringOption((o) => o.setName("place_id").setDescription("Roblox PlaceId").setRequired(false))
+        .addStringOption((o) => o.setName("code").setDescription("TukTuk/Arkxi code").setRequired(false))
+        .addStringOption((o) => o.setName("event_key").setDescription("Event key (default: prehistoric)").setRequired(false))
+        .addStringOption((o) => o.setName("title").setDescription("Embed title").setRequired(false))
+        .addStringOption((o) => o.setName("sea").setDescription("Sea (e.g. Sea 3)").setRequired(false))
+        .addStringOption((o) => o.setName("players").setDescription("Players (e.g. 10/12)").setRequired(false))
+        .addStringOption((o) => o.setName("time_of_day").setDescription("Night / Day").setRequired(false))
+        .addStringOption((o) => o.setName("distance").setDescription("Distance from Tiki (e.g. 36142m)").setRequired(false)),
     new SlashCommandBuilder().setName("credits").setDescription("Credits & founder info"),
     new SlashCommandBuilder().setName("website").setDescription("Open the official Void Hub website"),
     new SlashCommandBuilder().setName("help").setDescription("Interactive Void Hub help menu"),
@@ -1001,7 +1140,8 @@ async function sendStartupHeartbeat() {
                     .setDescription(
                         `Bot restarted · ${VERSION}\n` +
                         `👑 Developer: \`${FOUNDER}\`\n` +
-                        `🛡 Server Manager: \`${MANAGER}\`\n\n` +
+                        `🛡 Server Manager: \`${MANAGER}\`\n` +
+                        `📡 Scanner channel: <#${SCAN_CHANNEL_ID}>\n\n` +
                         `I'll post here whenever the developer or server manager comes online.`
                     )
                     .setFooter({ text: `Void Hub ${VERSION}` })
@@ -1024,6 +1164,7 @@ client.once("ready", async () => {
     console.log(`[Void Hub] Developer: ${FOUNDER}`);
     console.log(`[Void Hub] Server Manager: ${MANAGER}`);
     console.log(`[Void Hub] Status channel: ${STATUS_CHANNEL_ID}`);
+    console.log(`[Void Hub] Scanner channel: ${SCAN_CHANNEL_ID}`);
     console.log(`[Void Hub] Update log channel: ${UPDATE_LOG_CHANNEL_ID || "not set"}`);
     console.log(`[Void Hub] Components V2: ${V2 ? "ENABLED" : "fallback embeds"}`);
     console.log(`[Void Hub] Update log author: @${UPDATE_AUTHOR_TAG}`);
@@ -1031,12 +1172,11 @@ client.once("ready", async () => {
     console.log("─".repeat(60));
 
     try {
-        client.user.setActivity(`Blox Fruits · Void Hub ${VERSION} · Silver/Gold/Platinum`, { type: ActivityType.Watching });
+        client.user.setActivity(`Blox Fruits · Void Hub ${VERSION} · Scanner Live`, { type: ActivityType.Watching });
     } catch (e) { console.error("[Void Hub] setActivity failed:", errMsg(e)); }
 
     await registerCommands();
 
-    // Confirm what Discord actually has registered
     try {
         const existing = await client.application.commands.fetch();
         console.log(`[Void Hub] Discord currently sees: ${existing.size} commands`);
@@ -1054,6 +1194,7 @@ client.once("ready", async () => {
 
     await sendStartupHeartbeat();
     await checkTrackedPresencesOnStartup();
+    startScannerPoller();
 
     // Hourly auto-expire sweep
     try {
@@ -1354,6 +1495,29 @@ client.on("interactionCreate", async (interaction) => {
             }
             bumpCommandStat(interaction.commandName);
 
+            // ══════════ TUKTUK REAL-TIME SCAN COMMAND ══════════
+            if (interaction.commandName === "tuktuk") {
+                if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
+                const data = {
+                    jobId: interaction.options.getString("job_id"),
+                    placeId: interaction.options.getString("place_id") || "100117331123089",
+                    tuktukCode: interaction.options.getString("code") || "no-code",
+                    eventKey: interaction.options.getString("event_key") || "prehistoric",
+                    title: interaction.options.getString("title") || "Prehistoric Island Spawned",
+                    emoji: "🏝️",
+                    sea: interaction.options.getString("sea") || "Sea 3",
+                    players: interaction.options.getString("players") || "10/12",
+                    timeOfDay: interaction.options.getString("time_of_day") || "Night",
+                    distance: interaction.options.getString("distance") || "0m",
+                };
+                await interaction.deferReply({ ephemeral: true }).catch(() => {});
+                const result = await postTuktukScan(data, { channelId: SCAN_CHANNEL_ID, force: true });
+                if (result.ok) {
+                    return interaction.editReply({ content: `✅ TukTuk scan posted in <#${SCAN_CHANNEL_ID}>.` }).catch(() => {});
+                }
+                return interaction.editReply({ content: `❌ Failed to post scan: ${result.error || "unknown"}` }).catch(() => {});
+            }
+
             // ══════════ UPDATE LOG COMMANDS ══════════
             if (interaction.commandName === "updatelog" || interaction.commandName === "changelog") {
                 return animateUpdateLog(interaction, LATEST_UPDATE);
@@ -1410,6 +1574,7 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "⚡ Script Server", value: raw.ok ? `🟢 Online · ${raw.latency}ms (HTTP ${raw.status})` : `🔴 Offline (HTTP ${raw.status})`, inline: false },
                         { name: "🔐 Key Server (Panda Auth)", value: panda.ok ? `🟢 Online · ${panda.latency}ms (HTTP ${panda.status})` : `🔴 Offline (HTTP ${panda.status})`, inline: false },
                         { name: "🛡 Security Layer", value: "Knox Security · HWID Locked · Encrypted Validation", inline: false },
+                        { name: "📡 Scanner Channel", value: `<#${SCAN_CHANNEL_ID}>`, inline: false },
                         { name: "💳 Plans", value: `🥈 Silver: ${PLANS.silver.summary}\n🥇 Gold: ${PLANS.gold.summary}\n💎 Platinum: ${PLANS.platinum.summary}\n**UPI:** \`${UPI_ID}\``, inline: false },
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
@@ -1490,7 +1655,7 @@ client.on("interactionCreate", async (interaction) => {
                         "**Support & Community**\n" +
                         "`/ticket` · `/close` · `/suggest` · `/faq` · `/stats` · `/online`\n\n" +
                         "**Admin Only**\n" +
-                        "`/gencode` · `/announce` · `/config` · `/postupdate`\n\n" +
+                        "`/gencode` · `/announce` · `/config` · `/postupdate` · `/tuktuk`\n\n" +
                         "💬 **Just ask \"where key?\" in chat** — the bot auto-replies with key steps."
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
@@ -1700,6 +1865,7 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "🤖 Auto-Replies", value: `${d.stats.autoRepliesSent}`, inline: true },
                         { name: "🎁 Trials", value: `${d.stats.trialClaims}`, inline: true },
                         { name: "🎟 Redeems", value: `${d.stats.redeemsUsed}`, inline: true },
+                        { name: "📡 Scans Posted", value: `${d.stats.scansPosted || 0}`, inline: true },
                         { name: "📝 Suggestions", value: `${Object.keys(d.suggestions).length}`, inline: true },
                         { name: "⚡ Commands Run", value: `${Object.values(d.stats.commands).reduce((a, b) => a + b, 0)}`, inline: true },
                     )
@@ -1773,6 +1939,7 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "Developer", value: FOUNDER, inline: true },
                         { name: "Server Manager", value: MANAGER, inline: true },
                         { name: "Status Channel", value: fmt(STATUS_CHANNEL_ID), inline: true },
+                        { name: "Scanner Channel", value: fmt(SCAN_CHANNEL_ID), inline: true },
                         { name: "Update Log Channel", value: fmt(UPDATE_LOG_CHANNEL_ID), inline: true },
                         { name: "Payment Channel", value: fmt(PAYMENT_CHANNEL_ID), inline: true },
                         { name: "Admin Role", value: ADMIN_ROLE_ID ? fmt(ADMIN_ROLE_ID, "role") : "❌ Not set", inline: true },
@@ -1783,8 +1950,7 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "Suggestion Channel", value: fmt(SUGGESTION_CHANNEL_ID), inline: true },
                         { name: "Buyer Role", value: BUYER_ROLE_ID ? fmt(BUYER_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Trial Role", value: TRIAL_ROLE_ID ? fmt(TRIAL_ROLE_ID, "role") : "❌ Not set", inline: true },
-                        { name: "Developer Tracking", value: ONLINE_TRACKER.developer.id ? `ID: \`${ONLINE_TRACKER.developer.id}\`` : `Username: \`${ONLINE_TRACKER.developer.username}\``, inline: true },
-                        { name: "Manager Tracking", value: ONLINE_TRACKER.manager.id ? `ID: \`${ONLINE_TRACKER.manager.id}\`` : `Username: \`${ONLINE_TRACKER.manager.username}\``, inline: true },
+                        { name: "Scanner API URL", value: SCANNER_API_URL || "❌ Not set", inline: true },
                         { name: "Update Log Author", value: `@${UPDATE_AUTHOR_TAG}`, inline: true },
                         { name: "Components V2", value: V2 ? "✅ Enabled" : "⚠️ Fallback embeds", inline: true },
                     )
@@ -1926,19 +2092,66 @@ client.on("interactionCreate", async (interaction) => {
 });
 
 // ─────────────────────────────────────────────────────────────
-//  HTTP HEALTH SERVER
+//  HTTP SERVER (Health + Real-Time TukTuk Scan Ingestion)
 // ─────────────────────────────────────────────────────────────
-if (process.env.PORT) {
-    try {
-        http.createServer((req, res) => {
-            res.writeHead(200, { "Content-Type": "text/plain" });
-            res.end(`Void Hub bot alive · ${VERSION} · Silver/Gold/Platinum · Status ${STATUS_CHANNEL_ID}`);
-        }).listen(process.env.PORT, "0.0.0.0", () => {
-            console.log(`[Void Hub] HTTP health server on port ${process.env.PORT}`);
+function readJsonBody(req, limit = 100000) {
+    return new Promise((resolve, reject) => {
+        let body = "";
+        req.on("data", (chunk) => {
+            body += chunk;
+            if (body.length > limit) {
+                reject(new Error("Body too large"));
+                req.destroy();
+            }
         });
-    } catch (e) {
-        console.error("[Void Hub] HTTP server failed:", errMsg(e));
-    }
+        req.on("end", () => {
+            if (!body) return resolve({});
+            try { resolve(JSON.parse(body)); }
+            catch { reject(new Error("Invalid JSON")); }
+        });
+        req.on("error", reject);
+    });
+}
+
+const httpPort = process.env.PORT || 8080;
+try {
+    http.createServer(async (req, res) => {
+        const url = (req.url || "/").split("?")[0];
+
+        if (req.method === "GET") {
+            res.writeHead(200, { "Content-Type": "text/plain" });
+            res.end(`Void Hub bot alive · ${VERSION} · Scanner ${SCAN_CHANNEL_ID}`);
+            return;
+        }
+
+        if (req.method === "POST" && (url === "/tuktuk" || url === "/api/scan" || url === "/webhook/event" || url === "/event")) {
+            try {
+                const body = await readJsonBody(req);
+                if (SCAN_SECRET && body.secret && body.secret !== SCAN_SECRET) {
+                    res.writeHead(401, { "Content-Type": "application/json" });
+                    res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
+                    return;
+                }
+                const result = await postTuktukScan(body, {
+                    channelId: body.channelId || SCAN_CHANNEL_ID,
+                    force: !!body.force,
+                });
+                res.writeHead(result.ok ? 200 : 500, { "Content-Type": "application/json" });
+                res.end(JSON.stringify(result));
+            } catch (e) {
+                res.writeHead(400, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ ok: false, error: errMsg(e) }));
+            }
+            return;
+        }
+
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: "not_found" }));
+    }).listen(httpPort, "0.0.0.0", () => {
+        console.log(`[Void Hub] HTTP server on port ${httpPort} (POST /tuktuk for live scans)`);
+    });
+} catch (e) {
+    console.error("[Void Hub] HTTP server failed:", errMsg(e));
 }
 
 // ─────────────────────────────────────────────────────────────

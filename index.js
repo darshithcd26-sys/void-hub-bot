@@ -2,9 +2,10 @@
 // Includes:
 //   • Animated Update Log card (@reily_doodles, new banner/icon)
 //   • Real-time TukTuk / Prehistoric Island Scanner embeds → channel 1587514156175851561
-//   • HTTP webhook (/tuktuk, /api/scan) + optional SCANNER_API_URL poller
+//   • HTTP webhook (/tuktuk, /api/scan, /api/key-created) + optional SCANNER_API_URL poller
 //   • Per-user Panda Auth key links (?hwid=<discord_id>) — stable per Discord account
-//   • /key & chat triggers ("where key", "kry", "/key") send soothing key guide to DMs
+//   • Auto-create key + DM the created key to user after creation / approval / trial / redeem
+//   • /key & chat triggers ("where key", "kry", "/key") send key guide + created key to DMs
 //   • /validate & "validate my key" chat trigger — check key validity in Discord
 //   • Per-guild Disboard 2-hour bump reminder (persisted, restored on restart)
 //   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
@@ -179,7 +180,8 @@ const LATEST_UPDATE = {
                 "Webhook Fruit Notify (stable)",
                 "Api Browser (stable)",
                 "Per-user Panda Auth key links",
-                "/key & chat triggers send plan validity + half-encrypted key to DMs",
+                "Auto-create key + DM the created key immediately after creation/approval",
+                "/key & chat triggers send created key + plan validity to DMs",
                 "/validate & 'validate my key' chat check",
                 "Per-guild Disboard 2-hour bump reminders",
             ],
@@ -439,8 +441,8 @@ const DEFAULT_DATA = {
     users: {},
     redeemCodes: {},
     suggestions: {},
-    bumpReminders: {}, // { [guildId]: { channelId, readyAt } }
-    bumpConfig: {},    // { [guildId]: { channelId } }
+    bumpReminders: {},
+    bumpConfig: {},
     stats: {
         commands: {},
         paymentsSubmitted: 0,
@@ -452,6 +454,8 @@ const DEFAULT_DATA = {
         redeemsUsed: 0,
         scansPosted: 0,
         bumpsDetected: 0,
+        keysCreated: 0,
+        keysDMed: 0,
     },
     nextIds: { suggestion: 1 },
 };
@@ -521,11 +525,14 @@ function getUser(userId) {
         d.users[userId] = {
             id: userId, plan: null, planExpiresAt: null, hwidSlots: 0,
             trialUsed: false, payments: [], vouches: [], createdAt: Date.now(),
+            key: null, keyCreatedAt: null,
         };
         saveDB();
     }
     if (!Array.isArray(d.users[userId].payments)) d.users[userId].payments = [];
     if (!Array.isArray(d.users[userId].vouches)) d.users[userId].vouches = [];
+    if (typeof d.users[userId].key === "undefined") d.users[userId].key = null;
+    if (typeof d.users[userId].keyCreatedAt === "undefined") d.users[userId].keyCreatedAt = null;
     return d.users[userId];
 }
 
@@ -550,6 +557,61 @@ function generateCode() {
         if (g < 2) out += "-";
     }
     return out;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  KEY CREATION + AUTO-DM HELPERS
+// ─────────────────────────────────────────────────────────────
+function createUserKey(userId, opts = {}) {
+    const u = getUser(userId);
+    if (u.key && !opts.force && !opts.key) return u.key;
+
+    if (opts.key) {
+        u.key = String(opts.key).trim();
+        u.keyCreatedAt = Date.now();
+        saveDB();
+        return u.key;
+    }
+
+    const full = crypto
+        .createHash("sha256")
+        .update(`${userId}:${PANDA_SERVICE_ID}:${SCAN_SECRET}:${opts.force ? Date.now() + Math.random() : "stable"}`)
+        .digest("hex")
+        .toUpperCase();
+
+    const p1 = full.slice(0, 4);
+    const p2 = full.slice(4, 8);
+    const p3 = full.slice(8, 12);
+    const p4 = full.slice(12, 16);
+    const key = `VH-KEY-${p1}-${p2}-${p3}-${p4}`;
+
+    u.key = key;
+    u.keyCreatedAt = Date.now();
+    saveDB();
+    bumpStat("keysCreated");
+    return key;
+}
+
+async function sendKeyDMToUser(userOrId, opts = {}) {
+    let user = userOrId;
+    if (typeof userOrId === "string") {
+        try {
+            user = await client.users.fetch(userOrId);
+        } catch (e) {
+            console.error("[Void Hub] sendKeyDMToUser fetch failed:", errMsg(e));
+            return { ok: false, error: "user_not_found" };
+        }
+    }
+    if (!user) return { ok: false, error: "no_user" };
+
+    const createdKey = opts.key || createUserKey(user.id, { force: !!opts.force });
+    const entry = SCRIPTS[0];
+    const embed = buildKeyDMEmbed(entry, user.id, createdKey);
+    const components = [keyLinkButtons(user.id)];
+
+    const dm = await safeDM(user, { embeds: [embed], components });
+    if (dm.ok) bumpStat("keysDMed");
+    return { ok: dm.ok, key: createdKey, error: dm.error };
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -823,7 +885,7 @@ function startScannerPoller() {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  HTTP WEBHOOK SERVER (/tuktuk, /api/scan, /health)
+//  HTTP WEBHOOK SERVER (/tuktuk, /api/scan, /api/key-created, /health)
 // ─────────────────────────────────────────────────────────────
 let httpServer = null;
 
@@ -845,6 +907,65 @@ function startHttpServer() {
 
             if (req.method === "GET" && pathname === "/health") {
                 return sendJson(200, { ok: true, version: VERSION, uptime: process.uptime() });
+            }
+
+            // ── Key Created Webhook: Panda Auth / external generator posts created key ──
+            if (req.method === "POST" && (pathname === "/api/key-created" || pathname === "/key-created")) {
+                const headerSecret = req.headers["x-scan-secret"];
+                const querySecret = urlObj.searchParams.get("secret");
+
+                let body = "";
+                req.on("data", (chunk) => {
+                    body += chunk;
+                    if (body.length > 1_000_000) req.destroy();
+                });
+                req.on("error", (err) => {
+                    console.error("[Void Hub] HTTP key-created req error:", errMsg(err));
+                    sendJson(400, { ok: false, error: "request_error" });
+                });
+                req.on("end", async () => {
+                    try {
+                        const data = body ? JSON.parse(body) : {};
+                        if (
+                            headerSecret !== SCAN_SECRET &&
+                            querySecret !== SCAN_SECRET &&
+                            data.secret !== SCAN_SECRET
+                        ) {
+                            return sendJson(401, { ok: false, error: "unauthorized" });
+                        }
+
+                        const userId = data.userId || data.discordId || data.discord_id || data.hwid;
+                        if (!userId) {
+                            return sendJson(400, { ok: false, error: "missing_userId_or_hwid" });
+                        }
+
+                        const createdKey = data.key || data.createdKey || data.pandaKey || null;
+                        if (data.plan && PLANS[data.plan]) {
+                            const u = getUser(String(userId));
+                            const plan = PLANS[data.plan];
+                            u.plan = plan.id;
+                            u.planExpiresAt = Date.now() + (data.durationDays || plan.daysNumber) * 86400000;
+                            u.hwidSlots = data.hwidSlots || plan.hwidSlotsNumber;
+                            saveDB();
+                        }
+
+                        const storedKey = createUserKey(String(userId), { key: createdKey || undefined, force: !createdKey });
+                        const dm = await sendKeyDMToUser(String(userId), { key: storedKey });
+
+                        console.log(`[Void Hub] 🔑 Key created for ${userId} → DM ok=${dm.ok}`);
+                        return sendJson(200, {
+                            ok: true,
+                            userId: String(userId),
+                            key: storedKey,
+                            dmSent: dm.ok,
+                            dmError: dm.error || null,
+                        });
+                    } catch (e) {
+                        console.error("[Void Hub] HTTP key-created parse failed:", errMsg(e));
+                        return sendJson(400, { ok: false, error: errMsg(e) });
+                    }
+                });
+                return;
             }
 
             if (req.method === "POST" && (pathname === "/tuktuk" || pathname === "/api/scan")) {
@@ -959,7 +1080,10 @@ async function refreshHealth() {
 // ─────────────────────────────────────────────────────────────
 const commands = [
     new SlashCommandBuilder().setName("script").setDescription("Get the official Blox Fruits script · Beyond the Limits"),
-    new SlashCommandBuilder().setName("key").setDescription("Send your personal key guide, plan validity & encrypted key ref to DMs"),
+    new SlashCommandBuilder().setName("key").setDescription("Create/send your key, guide, plan validity & encrypted ref to DMs"),
+    new SlashCommandBuilder().setName("createkey").setDescription("(Admin) Create a key for a user and DM it to them")
+        .addUserOption((o) => o.setName("user").setDescription("User to create key for").setRequired(true))
+        .addBooleanOption((o) => o.setName("force").setDescription("Force a new key even if one exists").setRequired(false)),
     new SlashCommandBuilder().setName("validate").setDescription("Validate your key & check remaining plan days/hours (sends to DMs)")
         .addStringOption((o) => o.setName("key").setDescription("Your masked or partial key reference (optional)").setRequired(false)),
     new SlashCommandBuilder().setName("buy").setDescription("View Silver / Gold / Platinum key plans and pay via UPI"),
@@ -1087,7 +1211,7 @@ const SCAM_PATTERNS = [
     /\bfree\s+access\b/i,
     /\bkey\s*gen(erator)?\b/i,
     /\bfree\s+void\s+hub\b/i,
-    /\bvoid\s*hub\s+(crack|free|hack)\b/i,
+    /\bvoid\s+hub\s+(crack|free|hack)\b/i,
 ];
 
 // ─────────────────────────────────────────────────────────────
@@ -1238,37 +1362,45 @@ function suggestionButtons(s) {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  UPDATED SOOTHING DM KEY GUIDE (REORDERED)
-//  1. Key Link  2. How to Complete  3. Script  4. Info/Validation  5. Plans
+//  DM KEY GUIDE — INCLUDES CREATED KEY AT TOP
+//  1. Key Link & Created Key  2. How to Complete  3. Script
+//  4. Info & Validation       5. Plans
 // ─────────────────────────────────────────────────────────────
-function buildKeyDMEmbed(entry, userId) {
+function buildKeyDMEmbed(entry, userId, createdKey = null) {
     const personalUrl = getUserKeyUrl(userId);
     const crypt = getUserKeyCrypto(userId);
     const validityField = buildValidityFieldValue(userId);
+    const u = getUser(userId);
+    const activeKey = createdKey || u.key || null;
+
+    const keyLinkValue = activeKey
+        ? `🔑 **Your Created Key:**\n\`\`\`\n${activeKey}\n\`\`\`\n` +
+          `🌐 **Personal Link:** [✨ Click here to get your key ✨](${personalUrl})\n` +
+          `\`${personalUrl}\`\n` +
+          `🔒 *This key & link are tied to **your Discord account** — keep them safe and don't share.*`
+        : `**[✨ Click here to get your key ✨](${personalUrl})**\n` +
+          `\`${personalUrl}\`\n` +
+          `🔒 *This link is tied to **your Discord account** — please keep it safe and don't share it.*`;
 
     return new EmbedBuilder()
         .setColor(KNOX)
         .setTitle(`${entry.emoji} ${entry.label} · Your Key Guide, Plan & Validation`)
         .setDescription(
-            "🌿 **Take a deep breath — you're all set!** No tech knowledge needed at all.\n" +
-            "📩 *This gentle guide is sent every time you generate your key.*"
+            "🌿 **Take a deep breath — your key is ready!** No tech knowledge needed.\n" +
+            "📩 *This guide is sent every time your key is created or generated.*"
         )
         .addFields(
             {
-                name: "🔗 Your Personal Key Link",
-                value:
-                    `**[✨ Click here to get your key ✨](${personalUrl})**\n` +
-                    `\`${personalUrl}\`\n` +
-                    `🔒 *This link is tied to **your Discord account** — please keep it safe and don't share it.*`,
+                name: "🔗 Your Key Link & Created Key",
+                value: keyLinkValue,
                 inline: false,
             },
             {
                 name: "🌱 How to Complete It (Step-by-Step)",
                 value:
-                    "**1️⃣ Open your link:** Click the personal link above and complete the quick Panda Auth check.\n" +
-                    "**2️⃣ Copy your key:** Once done, copy the full key shown.\n" +
-                    "**3️⃣ Copy the script below:** Grab the code from the Script section.\n" +
-                    "**4️⃣ Run & enjoy:** Paste the script into your executor, enter your key if prompted, and you're ready to go!",
+                    "**1️⃣ Use your key:** Copy your created key above (or open the personal link if you need a fresh key).\n" +
+                    "**2️⃣ Copy the script below:** Grab the code from the Script section.\n" +
+                    "**3️⃣ Run & enjoy:** Paste the script into your executor, enter your key if prompted, and you're ready to go!",
                 inline: false,
             },
             {
@@ -1288,7 +1420,7 @@ function buildKeyDMEmbed(entry, userId) {
             {
                 name: "📋 Plans & Upgrades",
                 value:
-                    `💳 **Silver** — ₹10 (2 Days · 3 Accounts)\n` +
+                    `🥈 **Silver** — ₹10 (2 Days · 3 Accounts)\n` +
                     `🥇 **Gold** — ₹30 (7 Days · 5 Accounts)\n` +
                     `💎 **Platinum** — ₹100 (3 Weeks · 10 Accounts)\n` +
                     `✨ Upgrade anytime via \`/buy\` or visit ${WEBSITE_URL}`,
@@ -1311,13 +1443,15 @@ function buildKeyDMEmbed(entry, userId) {
 function buildValidationEmbed(userId, providedKey) {
     const crypt = getUserKeyCrypto(userId);
     const v = getUserValidity(userId);
+    const u = v.user;
     const now = Date.now();
 
     let keyCheckText = "";
     if (providedKey) {
         const clean = String(providedKey).trim().toUpperCase();
+        const matchesCreated = u.key && u.key.toUpperCase() === clean;
         const matchesRef = clean.includes(crypt.shortRef) || crypt.maskedDisplay.toUpperCase().includes(clean);
-        keyCheckText = matchesRef
+        keyCheckText = (matchesCreated || matchesRef)
             ? `✅ **Key reference matches your Discord account** (\`${crypt.shortRef}\`)`
             : `⚠️ Provided key reference does **not** match your account's reference (\`${crypt.shortRef}\`)`;
     } else {
@@ -1338,6 +1472,11 @@ function buildValidationEmbed(userId, providedKey) {
                 value: v.active
                     ? `Remaining: \`${v.remainingText}\`\nExpires: <t:${Math.floor(v.expiresAt / 1000)}:R> (<t:${Math.floor(v.expiresAt / 1000)}:f>)`
                     : "No active paid plan (expired or never purchased).\nFree Panda Auth keys are short-lived.",
+                inline: false,
+            },
+            {
+                name: "🔑 Created Key",
+                value: u.key ? `\`${u.key}\`` : "No key created yet — run `/key` to create & receive one.",
                 inline: false,
             },
             {
@@ -1651,7 +1790,7 @@ async function sendStartupHeartbeat() {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  READY (clientReady avoids v15 deprecation warning)
+//  READY
 // ─────────────────────────────────────────────────────────────
 client.once("clientReady", async () => {
     console.log("─".repeat(60));
@@ -1766,7 +1905,7 @@ client.on("messageCreate", async (message) => {
     try {
         if (!message || !message.guild) return;
 
-        // ── Disboard bump detection (must run before bot filter) ──
+        // ── Disboard bump detection ──
         if (isDisboardBumpMessage(message)) {
             recordBump(message.guild.id, message.channel.id);
             return;
@@ -1822,7 +1961,7 @@ client.on("messageCreate", async (message) => {
             return;
         }
 
-        // ── "where key" / "kry" / "/key" trigger → DM only ──
+        // ── "where key" / "kry" / "/key" trigger → create key + DM ──
         if (!isAskingForKey(message.content)) return;
         const now = Date.now();
         const lastUsed = autoReplyCooldowns.get(message.author.id) || 0;
@@ -1830,14 +1969,10 @@ client.on("messageCreate", async (message) => {
         autoReplyCooldowns.set(message.author.id, now);
         bumpStat("autoRepliesSent");
 
-        const entry = SCRIPTS[0];
-        const dmEmbed = buildKeyDMEmbed(entry, message.author.id);
-        const components = [keyLinkButtons(message.author.id)];
-
-        const dm = await safeDM(message.author, { embeds: [dmEmbed], components });
-        if (dm.ok) {
+        const dmResult = await sendKeyDMToUser(message.author, {});
+        if (dmResult.ok) {
             await message.reply({
-                content: `📩 <@${message.author.id}> I've sent your key guide & personal link to your **DMs**!`,
+                content: `📩 <@${message.author.id}> Your key has been created and sent to your **DMs** along with the script & steps!`,
                 allowedMentions: { repliedUser: false },
             }).catch(() => {});
         } else {
@@ -1920,7 +2055,7 @@ client.on("interactionCreate", async (interaction) => {
                 `**User:** <@${interaction.user.id}>\n**Plan:** ${plan.name} · ${plan.price}\n**UTR:** \`${utr}\`\n**Payment ID:** \`${paymentId}\``, plan.color);
 
             return safeReply(interaction, {
-                content: `✅ Payment submitted! Payment ID: \`${paymentId}\`\nAn admin will verify your UTR shortly.`,
+                content: `✅ Payment submitted! Payment ID: \`${paymentId}\`\nAn admin will verify your UTR shortly. Once approved, your key will be created and sent to your DMs automatically.`,
                 ephemeral: true,
             });
         }
@@ -1994,13 +2129,19 @@ client.on("interactionCreate", async (interaction) => {
                 payment.reviewedBy = interaction.user.id;
                 saveDB();
                 bumpStat("paymentsApproved");
+
                 if (BUYER_ROLE_ID) {
                     const member = await safeFetchMember(interaction.guild, owner.id);
                     if (member) await safeRoleAdd(member, BUYER_ROLE_ID);
                 }
+
+                // Create the key and send it to the user's DM immediately
+                const createdKey = createUserKey(owner.id, { force: true });
+                const dmRes = await sendKeyDMToUser(owner.id, { key: createdKey });
+
                 await safeUpdate(interaction, { embeds: [buildPaymentEmbed(payment)], components: [] });
                 await logAction(interaction.guild, "✅ Payment Approved",
-                    `**User:** <@${owner.id}>\n**Plan:** ${plan.name} · ${plan.price}\n**Payment:** \`${payment.id}\`\n**Admin:** <@${interaction.user.id}>`, KNOX);
+                    `**User:** <@${owner.id}>\n**Plan:** ${plan.name} · ${plan.price}\n**Payment:** \`${payment.id}\`\n**Key Created:** \`${createdKey}\`\n**DM Sent:** ${dmRes.ok ? "✅ Yes" : `❌ No (${dmRes.error})`}\n**Admin:** <@${interaction.user.id}>`, KNOX);
             } else if (action === "reject") {
                 payment.status = "rejected";
                 payment.reviewedAt = Date.now();
@@ -2176,17 +2317,33 @@ client.on("interactionCreate", async (interaction) => {
                 });
             }
 
-            if (interaction.commandName === "key") {
-                const entry = SCRIPTS[0];
-                const embed = buildKeyDMEmbed(entry, interaction.user.id);
-                const components = [keyLinkButtons(interaction.user.id)];
-
+            // ══════════ CREATE KEY (ADMIN) + DM USER ══════════
+            if (interaction.commandName === "createkey") {
+                if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
+                const target = interaction.options.getUser("user");
+                const force = interaction.options.getBoolean("force") || false;
                 await safeDefer(interaction, { ephemeral: true });
-                const dm = await safeDM(interaction.user, { embeds: [embed], components });
+
+                const createdKey = createUserKey(target.id, { force });
+                const dm = await sendKeyDMToUser(target, { key: createdKey });
+
+                await logAction(interaction.guild, "🔑 Key Created",
+                    `**User:** <@${target.id}>\n**Key:** \`${createdKey}\`\n**DM Sent:** ${dm.ok ? "✅ Yes" : `❌ No (${dm.error})`}\n**Admin:** <@${interaction.user.id}>`, KNOX);
+
+                return interaction.editReply({
+                    content: dm.ok
+                        ? `✅ Key created for <@${target.id}> and sent to their **DMs**: \`${createdKey}\``
+                        : `⚠️ Key created for <@${target.id}> (\`${createdKey}\`), but DM failed: **${dm.error}**`,
+                }).catch(() => {});
+            }
+
+            if (interaction.commandName === "key") {
+                await safeDefer(interaction, { ephemeral: true });
+                const dm = await sendKeyDMToUser(interaction.user, {});
 
                 if (dm.ok) {
                     return interaction.editReply({
-                        content: "✅ Sent to your **DMs** — includes your personal key link, simple steps, script, key info/validation, and plans.\n*To re-check anytime, come to Discord and search **`validate my key`** or use `/validate`.*",
+                        content: `✅ Your key has been created and sent to your **DMs**!\n\`${dm.key}\`\n*Includes your key guide, steps, script, validation info, and plans.*`,
                     }).catch(() => {});
                 }
                 return interaction.editReply({
@@ -2322,8 +2479,8 @@ client.on("interactionCreate", async (interaction) => {
                         "**Support & Community**\n" +
                         "`/ticket` · `/close` · `/suggest` · `/faq` · `/stats` · `/online`\n\n" +
                         "**Admin Only**\n" +
-                        "`/gencode` · `/announce` · `/config` · `/postupdate` · `/tuktuk` · `/bumpreminder`\n\n" +
-                        "💬 **Just ask \"where key?\" / \"kry\" in chat** — the bot DMs your key steps.\n" +
+                        "`/createkey` · `/gencode` · `/announce` · `/config` · `/postupdate` · `/tuktuk` · `/bumpreminder`\n\n" +
+                        "💬 **Just ask \"where key?\" / \"kry\" in chat** — the bot creates your key and DMs it.\n" +
                         "🛡️ **Type \"validate my key\" in chat** — the bot DMs your key validity & remaining days/hours."
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
@@ -2356,6 +2513,7 @@ client.on("interactionCreate", async (interaction) => {
                                 : "❌ No active paid plan",
                             inline: false,
                         },
+                        { name: "🔑 Created Key", value: u.key ? `\`${u.key}\`` : "None", inline: false },
                         { name: "🖥️ HWID Slots", value: v.active ? `\`${v.hwidSlots}\`` : "`0`", inline: true },
                         { name: "🎁 Trial Used", value: u.trialUsed ? "✅ Yes" : "❌ No", inline: true },
                         { name: "🧾 Payments", value: `\`${(u.payments || []).length}\``, inline: true },
@@ -2448,13 +2606,20 @@ client.on("interactionCreate", async (interaction) => {
                     const member = interaction.member || await safeFetchMember(interaction.guild, interaction.user.id);
                     if (member) await safeRoleAdd(member, TRIAL_ROLE_ID);
                 }
-                await logAction(interaction.guild, "🎁 Trial Claimed",
-                    `**User:** <@${interaction.user.id}> · 1-day trial activated`, PANDA);
 
-                return safeReply(interaction, {
-                    content: "🎁 **Free 1-Day Trial Activated!**\nRun `/key` to get your personal key link and script. Enjoy!",
-                    ephemeral: true,
-                });
+                // Create key and DM the user
+                await safeDefer(interaction, { ephemeral: true });
+                const createdKey = createUserKey(interaction.user.id, { force: true });
+                const dmRes = await sendKeyDMToUser(interaction.user, { key: createdKey });
+
+                await logAction(interaction.guild, "🎁 Trial Claimed",
+                    `**User:** <@${interaction.user.id}> · 1-day trial activated\n**Key:** \`${createdKey}\`\n**DM Sent:** ${dmRes.ok ? "✅ Yes" : `❌ No (${dmRes.error})`}`, PANDA);
+
+                return interaction.editReply({
+                    content: dmRes.ok
+                        ? `🎁 **Free 1-Day Trial Activated!**\nYour key \`${createdKey}\` and guide have been sent to your **DMs**.`
+                        : `🎁 **Free 1-Day Trial Activated!**\nKey: \`${createdKey}\` (couldn't DM you: ${dmRes.error})`,
+                }).catch(() => {});
             }
 
             if (interaction.commandName === "redeem") {
@@ -2490,10 +2655,16 @@ client.on("interactionCreate", async (interaction) => {
                     if (member) await safeRoleAdd(member, BUYER_ROLE_ID);
                 }
 
-                return safeReply(interaction, {
-                    content: `✅ Promo code redeemed! You now have **${plan.emoji} ${plan.name}** for **${days} day(s)**. Run \`/key\` to grab your script!`,
-                    ephemeral: true,
-                });
+                // Create key and DM user
+                await safeDefer(interaction, { ephemeral: true });
+                const createdKey = createUserKey(interaction.user.id, { force: true });
+                const dmRes = await sendKeyDMToUser(interaction.user, { key: createdKey });
+
+                return interaction.editReply({
+                    content: dmRes.ok
+                        ? `✅ Promo code redeemed! **${plan.emoji} ${plan.name}** for **${days} day(s)**.\nYour key \`${createdKey}\` has been sent to your **DMs**.`
+                        : `✅ Promo code redeemed! **${plan.emoji} ${plan.name}** for **${days} day(s)**.\nKey: \`${createdKey}\` (couldn't DM: ${dmRes.error})`,
+                }).catch(() => {});
             }
 
             if (interaction.commandName === "gencode") {
@@ -2549,7 +2720,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setColor(PANDA)
                     .setTitle("❓ Void Hub · Frequently Asked Questions")
                     .addFields(
-                        { name: "How do I get my key?", value: "Run `/key` or simply ask in chat (e.g., \"where key?\") and the bot will DM your personal link.", inline: false },
+                        { name: "How do I get my key?", value: "Run `/key` or simply ask in chat (e.g., \"where key?\") — the bot creates your key and sends it to your DMs.", inline: false },
                         { name: "Why is my key half-encrypted?", value: "For your protection — the second half is hidden so others cannot steal or share your reference.", inline: false },
                         { name: "How do I check validity?", value: "Run `/validate` or type \"validate my key\" in chat.", inline: false },
                         { name: "Are keys free?", value: "Free Panda Auth keys are short-lived. Paid plans via `/buy` give longer access + more HWID slots.", inline: false },
@@ -2569,6 +2740,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setTitle("📊 Void Hub · Bot Statistics")
                     .addFields(
                         { name: "👥 Users", value: `Total: \`${totalUsers}\` · Active Paid: \`${activeUsers}\``, inline: false },
+                        { name: "🔑 Keys", value: `Created: \`${d.stats.keysCreated || 0}\` · DMed: \`${d.stats.keysDMed || 0}\``, inline: false },
                         { name: "💳 Payments", value: `Submitted: \`${d.stats.paymentsSubmitted}\` · Approved: \`${d.stats.paymentsApproved}\` · Rejected: \`${d.stats.paymentsRejected}\``, inline: false },
                         { name: "🎫 Tickets / Trials / Redeems", value: `Tickets: \`${d.stats.ticketsOpened}\` · Trials: \`${d.stats.trialClaims}\` · Redeems: \`${d.stats.redeemsUsed}\``, inline: false },
                         { name: "📡 Scanner / Bumps", value: `Scans: \`${d.stats.scansPosted}\` · Bumps: \`${d.stats.bumpsDetected}\``, inline: false },

@@ -1,9 +1,10 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v2.1.1
+// index.js — Void Hub Discord Bot · Beyond the Limits · v2.1.2
 // Includes:
 //   • Animated Update Log card (@reily_doodles, new banner/icon)
 //   • Real-time TukTuk / Prehistoric Island Scanner embeds → channel 1587514156175851561
 //   • HTTP webhook (/tuktuk, /api/scan) + optional SCANNER_API_URL poller
 //   • Per-user Panda Auth key links (?hwid=<discord_id>) — stable per Discord account
+//   • One-click /key and /script (no dropdown)
 //   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
 //     suggestions, presence alerts, anti-scam, atomic DB, verbose command registration.
 require("dotenv").config();
@@ -64,10 +65,10 @@ const BUYER_ROLE_ID = process.env.BUYER_ROLE_ID || null;
 const TRIAL_ROLE_ID = process.env.TRIAL_ROLE_ID || null;
 const STATUS_CHANNEL_ID = process.env.STATUS_CHANNEL_ID || "1586039687338795205";
 
-// ── Real-time Scanner Channel (from your screenshot requirement) ──
+// ── Real-time Scanner Channel ──
 const SCAN_CHANNEL_ID = process.env.SCAN_CHANNEL_ID || "1587514156175851561";
 const SCAN_SECRET = process.env.SCAN_SECRET || "voidhub";
-const SCANNER_API_URL = process.env.SCANNER_API_URL || null; // optional external scanner feed
+const SCANNER_API_URL = process.env.SCANNER_API_URL || null;
 const UPDATE_LOG_CHANNEL_ID = process.env.UPDATE_LOG_CHANNEL_ID || null;
 
 // ── Update Log visuals ──
@@ -87,9 +88,9 @@ const PANDA = 0xF59E0B;
 const SILVER = 0xC0C0C0;
 const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
-const SCAN_ORANGE = 0xF97316; // orange accent from TukTuk screenshot
+const SCAN_ORANGE = 0xF97316;
 
-const VERSION = "v2.1.1";
+const VERSION = "v2.1.2";
 const FOUNDER = "riely_doodle";
 const MANAGER = "xravan7180";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
@@ -103,8 +104,8 @@ const PANDA_SERVICE_ID = "voidhubofficiallimited";
 const PANDA_KEY_BASE   = "https://ads.pandauth.com/getkey";
 
 // Build a stable, per-user key URL (linked to Discord ID as HWID).
-// Change `getUserKeyUrl` to remove `?hwid=` if Panda Auth rejects the key
-// due to an HWID mismatch with the Roblox executor.
+// If Panda Auth rejects the key because the Roblox executor sends its own HWID,
+// remove `?hwid=` from this function.
 function getUserKeyUrl(discordId) {
     if (!discordId) return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}`;
     return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}?hwid=${encodeURIComponent(discordId)}`;
@@ -136,6 +137,7 @@ const LATEST_UPDATE = {
                 "Webhook Fruit Notify (stable)",
                 "Api Browser (stable)",
                 "Per-user Panda Auth key links",
+                "One-click /key and /script (no dropdown)",
             ],
         },
     ],
@@ -196,7 +198,7 @@ const PLANS = {
 };
 
 const SCRIPTS = [
-    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.1.1" },
+    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.1.2" },
 ];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
@@ -440,7 +442,7 @@ async function logAction(guild, title, description, color = EMBER) {
 // ─────────────────────────────────────────────────────────────
 //  REAL-TIME TUKTUK / EVENT SCANNER EMBED
 // ─────────────────────────────────────────────────────────────
-const recentScans = new Map(); // key -> timestamp (dedupe)
+const recentScans = new Map();
 
 function buildJoinScript(placeId, jobId) {
     return `game:GetService("TeleportService"):TeleportToPlaceInstance(${placeId}, "${jobId}", game.Players.LocalPlayer)`;
@@ -503,9 +505,8 @@ function buildTuktukEmbed(data = {}) {
 async function postTuktukScan(data = {}, opts = {}) {
     const dedupeKey = `${data.jobId || data.job_id || ""}:${data.tuktukCode || data.code || ""}:${data.eventKey || data.key || ""}`;
     const now = Date.now();
-    const DEDUPE_MS = opts.dedupeMs ?? 10 * 60 * 1000; // 10 min default
+    const DEDUPE_MS = opts.dedupeMs ?? 10 * 60 * 1000;
 
-    // Always prune stale dedupe entries (even on forced scans)
     if (recentScans.size > 500) {
         for (const [k, t] of recentScans) {
             if (now - t > DEDUPE_MS * 2) recentScans.delete(k);
@@ -544,7 +545,6 @@ async function postTuktukScan(data = {}, opts = {}) {
     return { ok: false, error: "send_failed" };
 }
 
-// Optional external scanner API poller
 let scannerPollTimer = null;
 async function pollScannerApiOnce() {
     if (!SCANNER_API_URL) return;
@@ -767,7 +767,6 @@ function linkButtons() {
     );
 }
 
-// Per-user key link button row
 function keyLinkButtons(userId) {
     return new ActionRowBuilder().addComponents(
         new ButtonBuilder().setLabel("Get My Key").setEmoji("🔑").setStyle(ButtonStyle.Link).setURL(getUserKeyUrl(userId)),
@@ -890,7 +889,7 @@ function suggestionButtons(s) {
     )];
 }
 
-// Per-user key guide (now includes the user's personal Panda Auth link)
+// Per-user key guide (includes the user's personal Panda Auth link)
 function buildKeyGuideEmbed(entry, userId) {
     const personalUrl = getUserKeyUrl(userId);
     return new EmbedBuilder()
@@ -921,6 +920,23 @@ function buildKeyGuideEmbed(entry, userId) {
             { name: "🆘 Stuck? Need help?", value: `Open a ticket with \`/ticket\` or join the Discord: ${DISCORD_INVITE}`, inline: false },
         )
         .setFooter({ text: `Void Hub ${VERSION} · Simple Key Guide` })
+        .setTimestamp();
+}
+
+// Script embed (used by /script and pick_script menu)
+function buildScriptEmbed(entry) {
+    return new EmbedBuilder()
+        .setColor(INK)
+        .setTitle(`${entry.emoji} ${entry.label} · Official Script`)
+        .setDescription("```lua\n" + LOADSTRING + "\n```")
+        .addFields(
+            { name: "🔗 Raw Endpoint", value: RAW_URL, inline: false },
+            { name: "🔑 Key System", value: "Panda Auth + Knox Security", inline: true },
+            { name: "🏆 Founder", value: `\`${FOUNDER}\``, inline: true },
+            { name: "📌 Version", value: `${VERSION}`, inline: true },
+            { name: "💳 Paid Plans", value: `🥈 Silver: ${PLANS.silver.summary}\n🥇 Gold: ${PLANS.gold.summary}\n💎 Platinum: ${PLANS.platinum.summary}\nRun \`/buy\` to purchase.`, inline: false },
+        )
+        .setFooter({ text: `Void Hub ${VERSION} · Beyond the Limits` })
         .setTimestamp();
 }
 
@@ -1189,9 +1205,9 @@ async function sendStartupHeartbeat() {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  READY
+//  READY (use clientReady to avoid v15 deprecation warning)
 // ─────────────────────────────────────────────────────────────
-client.once("ready", async () => {
+client.once("clientReady", async () => {
     console.log("─".repeat(60));
     console.log(`[Void Hub] online as ${client.user.tag} (${VERSION})`);
     console.log(`[Void Hub] Developer: ${FOUNDER}`);
@@ -1580,20 +1596,26 @@ client.on("interactionCreate", async (interaction) => {
             }
 
             // ══════════ CORE COMMANDS ══════════
+            // /script — one-click, no dropdown
             if (interaction.commandName === "script") {
+                const entry = SCRIPTS[0]; // Blox Fruits
                 return safeReply(interaction, {
-                    embeds: [baseEmbed("⚡ Void Hub · Script",
-                        `Pick a script from the dropdown below.\n**Founder:** \`${FOUNDER}\`\n**Security:** Knox Security + Panda Auth\n**Plans:** Silver ₹10 · Gold ₹30 · Platinum ₹100\n**Beyond the Limits.**`)],
-                    components: [menu("pick_script", "⚡ Select a script...")],
+                    embeds: [buildScriptEmbed(entry)],
+                    components: [linkButtons()],
+                    ephemeral: true,
                 });
             }
+
+            // /key — one-click, personal link, no dropdown
             if (interaction.commandName === "key") {
+                const entry = SCRIPTS[0]; // Blox Fruits
                 return safeReply(interaction, {
-                    embeds: [baseEmbed("🔑 Void Hub · How to Get Your Key",
-                        "Pick a script below for a **super simple step-by-step guide**.\n\nNo tech knowledge needed — just 4 easy steps!\n\nWant longer access? Run `/buy`.")],
-                    components: [menu("pick_key", "🔑 Select a script...")],
+                    embeds: [buildKeyGuideEmbed(entry, interaction.user.id)],
+                    components: [keyLinkButtons(interaction.user.id)],
+                    ephemeral: true,
                 });
             }
+
             if (interaction.commandName === "buy") {
                 return safeReply(interaction, { embeds: [buildPlansEmbed()], components: planButtons(), ephemeral: true });
             }
@@ -2098,24 +2120,17 @@ client.on("interactionCreate", async (interaction) => {
             });
         }
 
-        // ── Script / key select menus ──
+        // ── Legacy script/key select menus (kept for old messages) ──
         if (interaction.isStringSelectMenu()) {
             const entry = byValue[interaction.values[0]];
             if (!entry) return safeReply(interaction, { content: "❌ Unknown selection.", ephemeral: true });
 
             if (interaction.customId === "pick_script") {
-                const embed = new EmbedBuilder()
-                    .setColor(INK).setTitle(`${entry.emoji} ${entry.label} · Official Script`)
-                    .setDescription("```lua\n" + LOADSTRING + "\n```")
-                    .addFields(
-                        { name: "🔗 Raw Endpoint", value: RAW_URL, inline: false },
-                        { name: "🔑 Key System", value: "Panda Auth + Knox Security", inline: true },
-                        { name: "🏆 Founder", value: `\`${FOUNDER}\``, inline: true },
-                        { name: "📌 Version", value: `${VERSION}`, inline: true },
-                        { name: "💳 Paid Plans", value: `🥈 Silver: ${PLANS.silver.summary}\n🥇 Gold: ${PLANS.gold.summary}\n💎 Platinum: ${PLANS.platinum.summary}\nRun \`/buy\` to purchase.`, inline: false },
-                    )
-                    .setFooter({ text: `Void Hub ${VERSION} · Beyond the Limits` }).setTimestamp();
-                return safeReply(interaction, { embeds: [embed], components: [linkButtons()], ephemeral: true });
+                return safeReply(interaction, {
+                    embeds: [buildScriptEmbed(entry)],
+                    components: [linkButtons()],
+                    ephemeral: true,
+                });
             }
             if (interaction.customId === "pick_key") {
                 return safeReply(interaction, {
@@ -2174,7 +2189,6 @@ try {
             try {
                 const body = await readJsonBody(req);
 
-                // Secret is REQUIRED when SCAN_SECRET is set. Accepts header OR body.
                 const suppliedSecret =
                     req.headers["x-scan-secret"] ||
                     (req.headers["authorization"] || "").replace(/^Bearer\s+/i, "") ||
@@ -2206,6 +2220,16 @@ try {
     });
 } catch (e) {
     console.error("[Void Hub] HTTP server failed:", errMsg(e));
+}
+
+// ─────────────────────────────────────────────────────────────
+//  KEEP-ALIVE PINGER (Render free tier)
+// ─────────────────────────────────────────────────────────────
+if (process.env.RENDER_EXTERNAL_URL) {
+    setInterval(() => {
+        fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {});
+    }, 14 * 60 * 1000);
+    console.log(`[Void Hub] Keep-alive pinger started for ${process.env.RENDER_EXTERNAL_URL}`);
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -1,10 +1,11 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v2.1.2
+// index.js — Void Hub Discord Bot · Beyond the Limits · v2.1.3
 // Includes:
 //   • Animated Update Log card (@reily_doodles, new banner/icon)
 //   • Real-time TukTuk / Prehistoric Island Scanner embeds → channel 1587514156175851561
 //   • HTTP webhook (/tuktuk, /api/scan) + optional SCANNER_API_URL poller
 //   • Per-user Panda Auth key links (?hwid=<discord_id>) — stable per Discord account
-//   • One-click /key and /script (no dropdown)
+//   • /key sends the key guide + personal URL to the user's DMs (with closed-DM fallback)
+//   • One-click /script (no dropdown)
 //   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
 //     suggestions, presence alerts, anti-scam, atomic DB, verbose command registration.
 require("dotenv").config();
@@ -90,7 +91,7 @@ const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
 const SCAN_ORANGE = 0xF97316;
 
-const VERSION = "v2.1.2";
+const VERSION = "v2.1.3";
 const FOUNDER = "riely_doodle";
 const MANAGER = "xravan7180";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
@@ -103,9 +104,6 @@ const PANDA_FALLBACK_URL = "https://ads.pandauth.com/getkey/voidhubofficiallimit
 const PANDA_SERVICE_ID = "voidhubofficiallimited";
 const PANDA_KEY_BASE   = "https://ads.pandauth.com/getkey";
 
-// Build a stable, per-user key URL (linked to Discord ID as HWID).
-// If Panda Auth rejects the key because the Roblox executor sends its own HWID,
-// remove `?hwid=` from this function.
 function getUserKeyUrl(discordId) {
     if (!discordId) return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}`;
     return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}?hwid=${encodeURIComponent(discordId)}`;
@@ -137,7 +135,8 @@ const LATEST_UPDATE = {
                 "Webhook Fruit Notify (stable)",
                 "Api Browser (stable)",
                 "Per-user Panda Auth key links",
-                "One-click /key and /script (no dropdown)",
+                "One-click /script (no dropdown)",
+                "/key now sends key guide + URL to DMs",
             ],
         },
     ],
@@ -198,7 +197,7 @@ const PLANS = {
 };
 
 const SCRIPTS = [
-    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.1.2" },
+    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.1.3" },
 ];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
@@ -237,6 +236,7 @@ function errMsg(e) {
     if (e.code === 10008) return "Message not found (may have been deleted)";
     if (e.code === 10003) return "Channel not found";
     if (e.code === 10007) return "Member not found";
+    if (e.code === 50007) return "Cannot send messages to this user (DMs closed)";
     if (e.code === 50013) return "Missing permissions";
     if (e.code === 50001) return "Missing access";
     if (e.code === 50035) return "Invalid form body";
@@ -642,7 +642,7 @@ async function refreshHealth() {
 // ─────────────────────────────────────────────────────────────
 const commands = [
     new SlashCommandBuilder().setName("script").setDescription("Get the official Blox Fruits script · Beyond the Limits"),
-    new SlashCommandBuilder().setName("key").setDescription("Simple step-by-step guide to get your key"),
+    new SlashCommandBuilder().setName("key").setDescription("Send your personal key guide & URL to your DMs"),
     new SlashCommandBuilder().setName("buy").setDescription("View Silver / Gold / Platinum key plans and pay via UPI"),
     new SlashCommandBuilder().setName("payment").setDescription("Submit your UPI UTR / Transaction ID for key verification"),
     new SlashCommandBuilder().setName("status").setDescription("Check live status of script & key servers"),
@@ -889,7 +889,7 @@ function suggestionButtons(s) {
     )];
 }
 
-// Per-user key guide (includes the user's personal Panda Auth link)
+// Per-user key guide — includes BOTH clickable link and raw copyable URL
 function buildKeyGuideEmbed(entry, userId) {
     const personalUrl = getUserKeyUrl(userId);
     return new EmbedBuilder()
@@ -910,8 +910,8 @@ function buildKeyGuideEmbed(entry, userId) {
             {
                 name: "🎁 Your Personal Key Link",
                 value: userId
-                    ? `[Click here to get your key](${personalUrl})\nThis link is tied to **your Discord account** — don't share it.`
-                    : `[Click here to get your key](${personalUrl})`,
+                    ? `**[Click here to get your key](${personalUrl})**\n\`${personalUrl}\`\nThis link is tied to **your Discord account** — don't share it.`
+                    : `[Click here to get your key](${personalUrl})\n\`${personalUrl}\``,
                 inline: false,
             },
             { name: "🤔 What is Panda Auth?", value: "Panda Auth is the official key website. It proves you're a real person and stops fake copies of Void Hub from spreading.", inline: false },
@@ -923,7 +923,6 @@ function buildKeyGuideEmbed(entry, userId) {
         .setTimestamp();
 }
 
-// Script embed (used by /script and pick_script menu)
 function buildScriptEmbed(entry) {
     return new EmbedBuilder()
         .setColor(INK)
@@ -1205,7 +1204,7 @@ async function sendStartupHeartbeat() {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  READY (use clientReady to avoid v15 deprecation warning)
+//  READY (clientReady avoids v15 deprecation warning)
 // ─────────────────────────────────────────────────────────────
 client.once("clientReady", async () => {
     console.log("─".repeat(60));
@@ -1339,6 +1338,7 @@ client.on("messageCreate", async (message) => {
             .setDescription(
                 "**Super simple — 4 steps!**\n\n" +
                 `**[→ Click here for your personal key link](${personalUrl})**\n` +
+                `\`${personalUrl}\`\n` +
                 "This link is tied to **your Discord account**.\n\n" +
                 "**1.** Copy the script from `/script` and run it in your executor.\n" +
                 "**2.** A **Panda Auth** page opens in your browser — click **Get Key**.\n" +
@@ -1606,14 +1606,27 @@ client.on("interactionCreate", async (interaction) => {
                 });
             }
 
-            // /key — one-click, personal link, no dropdown
+            // /key — send guide + personal URL to DMs (fallback to ephemeral if closed)
             if (interaction.commandName === "key") {
                 const entry = SCRIPTS[0]; // Blox Fruits
-                return safeReply(interaction, {
-                    embeds: [buildKeyGuideEmbed(entry, interaction.user.id)],
-                    components: [keyLinkButtons(interaction.user.id)],
-                    ephemeral: true,
-                });
+                const embed = buildKeyGuideEmbed(entry, interaction.user.id);
+                const components = [keyLinkButtons(interaction.user.id)];
+
+                await interaction.deferReply({ ephemeral: true }).catch(() => {});
+
+                try {
+                    await interaction.user.send({ embeds: [embed], components });
+                    return interaction.editReply({
+                        content: "✅ I've sent your personal key guide, URL, and button to your **DMs**! 📩\n*If you didn't receive it, make sure your Discord DMs are open.*",
+                    }).catch(() => {});
+                } catch (dmErr) {
+                    console.warn("[Void Hub] Could not DM user on /key:", errMsg(dmErr));
+                    return interaction.editReply({
+                        content: "⚠️ I couldn't DM you (your DMs may be closed). Here is your key guide and URL instead:",
+                        embeds: [embed],
+                        components,
+                    }).catch(() => {});
+                }
             }
 
             if (interaction.commandName === "buy") {

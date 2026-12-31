@@ -1,17 +1,18 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v2.1.3
+// index.js — Void Hub Discord Bot · Beyond the Limits · v2.2.0
 // Includes:
 //   • Animated Update Log card (@reily_doodles, new banner/icon)
 //   • Real-time TukTuk / Prehistoric Island Scanner embeds → channel 1587514156175851561
 //   • HTTP webhook (/tuktuk, /api/scan) + optional SCANNER_API_URL poller
 //   • Per-user Panda Auth key links (?hwid=<discord_id>) — stable per Discord account
-//   • /key sends the key guide + personal URL to the user's DMs (with closed-DM fallback)
-//   • One-click /script (no dropdown)
+//   • /key sends key guide + plan validity duration + half-encrypted key ref to DMs
+//   • /validate & "validate my key" chat trigger — check key validity in Discord
 //   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
 //     suggestions, presence alerts, anti-scam, atomic DB, verbose command registration.
 require("dotenv").config();
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const {
     Client,
     GatewayIntentBits,
@@ -91,7 +92,7 @@ const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
 const SCAN_ORANGE = 0xF97316;
 
-const VERSION = "v2.1.3";
+const VERSION = "v2.2.0";
 const FOUNDER = "riely_doodle";
 const MANAGER = "xravan7180";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
@@ -107,6 +108,29 @@ const PANDA_KEY_BASE   = "https://ads.pandauth.com/getkey";
 function getUserKeyUrl(discordId) {
     if (!discordId) return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}`;
     return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}?hwid=${encodeURIComponent(discordId)}`;
+}
+
+// ── Per-user half-encrypted key reference ──
+function getUserKeyCrypto(userId) {
+    const full = crypto
+        .createHash("sha256")
+        .update(`${userId}:${PANDA_SERVICE_ID}:${SCAN_SECRET}`)
+        .digest("hex")
+        .toUpperCase();
+
+    const part1 = full.slice(0, 4);
+    const part2 = full.slice(4, 8);
+    const secretHalf = full.slice(8, 24);
+    const encryptedMask = Buffer.from(secretHalf, "hex")
+        .toString("base64")
+        .replace(/[^A-Za-z0-9]/g, "")
+        .slice(0, 8);
+
+    return {
+        shortRef: `${part1}-${part2}`,
+        maskedDisplay: `VH-KEY-${part1}-${part2}-🔒[ENC:${encryptedMask}]`,
+        fullFingerprint: full,
+    };
 }
 
 const UPI_ID = "9535390468@fam";
@@ -135,8 +159,8 @@ const LATEST_UPDATE = {
                 "Webhook Fruit Notify (stable)",
                 "Api Browser (stable)",
                 "Per-user Panda Auth key links",
-                "One-click /script (no dropdown)",
-                "/key now sends key guide + URL to DMs",
+                "/key sends plan validity (days/hours) + half-encrypted key to DMs",
+                "/validate & 'validate my key' chat check",
             ],
         },
     ],
@@ -197,7 +221,7 @@ const PLANS = {
 };
 
 const SCRIPTS = [
-    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.1.3" },
+    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.2.0" },
 ];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
@@ -418,6 +442,58 @@ function generateCode() {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  DURATION / VALIDITY HELPERS
+// ─────────────────────────────────────────────────────────────
+function formatRemaining(ms) {
+    if (!ms || ms <= 0) return "0 minutes";
+    const totalMinutes = Math.floor(ms / 60000);
+    const days = Math.floor(totalMinutes / (60 * 24));
+    const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+    const mins = totalMinutes % 60;
+    const parts = [];
+    if (days > 0) parts.push(`${days} day${days === 1 ? "" : "s"}`);
+    if (hours > 0) parts.push(`${hours} hour${hours === 1 ? "" : "s"}`);
+    if (mins > 0 || parts.length === 0) parts.push(`${mins} minute${mins === 1 ? "" : "s"}`);
+    return parts.join(", ");
+}
+
+function getUserValidity(userId) {
+    const u = getUser(userId);
+    const now = Date.now();
+    const hasPlanField = !!u.plan;
+    const expiresAt = u.planExpiresAt || 0;
+    const remainingMs = expiresAt - now;
+    const active = hasPlanField && expiresAt > now;
+    const plan = hasPlanField ? (PLANS[u.plan] || PLANS.silver) : null;
+
+    return {
+        user: u,
+        active,
+        plan,
+        expiresAt,
+        remainingMs: active ? remainingMs : 0,
+        remainingText: active ? formatRemaining(remainingMs) : "Expired / No active plan",
+        hwidSlots: active ? (u.hwidSlots || 0) : 0,
+    };
+}
+
+function buildValidityFieldValue(userId) {
+    const v = getUserValidity(userId);
+    if (!v.active) {
+        return (
+            "❌ **No active paid plan**\n" +
+            "Free Panda Auth keys only · Upgrade via `/buy` (Silver ₹10 · Gold ₹30 · Platinum ₹100)"
+        );
+    }
+    return (
+        `${v.plan.emoji} **${v.plan.name} Plan**\n` +
+        `⏳ **Valid for:** \`${v.remainingText}\`\n` +
+        `📅 **Expires:** <t:${Math.floor(v.expiresAt / 1000)}:R> (<t:${Math.floor(v.expiresAt / 1000)}:f>)\n` +
+        `🖥️ **HWID Slots:** \`${v.hwidSlots}\``
+    );
+}
+
+// ─────────────────────────────────────────────────────────────
 //  MISC HELPERS
 // ─────────────────────────────────────────────────────────────
 function isAdmin(member) {
@@ -473,30 +549,12 @@ function buildTuktukEmbed(data = {}) {
             `**Distance from Tiki:** \`${distance}\``
         )
         .addFields(
-            {
-                name: "JobId",
-                value: "```\n" + jobId + "\n```",
-                inline: true,
-            },
-            {
-                name: "PlaceId",
-                value: "```\n" + placeId + "\n```",
-                inline: true,
-            },
-            {
-                name: "TukTuk/Arkxi-Code",
-                value: "```\n" + tuktukCode + "\n```",
-                inline: false,
-            },
-            {
-                name: "Join Script",
-                value: "```lua\n" + joinScript + "\n```",
-                inline: false,
-            }
+            { name: "JobId", value: "```\n" + jobId + "\n```", inline: true },
+            { name: "PlaceId", value: "```\n" + placeId + "\n```", inline: true },
+            { name: "TukTuk/Arkxi-Code", value: "```\n" + tuktukCode + "\n```", inline: false },
+            { name: "Join Script", value: "```lua\n" + joinScript + "\n```", inline: false }
         )
-        .setFooter({
-            text: `Void Hub · TukTuk Scanner • Key: ${eventKey}`,
-        })
+        .setFooter({ text: `Void Hub · TukTuk Scanner • Key: ${eventKey}` })
         .setTimestamp();
 
     return embed;
@@ -642,7 +700,9 @@ async function refreshHealth() {
 // ─────────────────────────────────────────────────────────────
 const commands = [
     new SlashCommandBuilder().setName("script").setDescription("Get the official Blox Fruits script · Beyond the Limits"),
-    new SlashCommandBuilder().setName("key").setDescription("Send your personal key guide & URL to your DMs"),
+    new SlashCommandBuilder().setName("key").setDescription("Send your personal key guide, plan validity & encrypted key ref to DMs"),
+    new SlashCommandBuilder().setName("validate").setDescription("Validate your key & check remaining plan days/hours (sends to DMs)")
+        .addStringOption((o) => o.setName("key").setDescription("Your masked or partial key reference (optional)").setRequired(false)),
     new SlashCommandBuilder().setName("buy").setDescription("View Silver / Gold / Platinum key plans and pay via UPI"),
     new SlashCommandBuilder().setName("payment").setDescription("Submit your UPI UTR / Transaction ID for key verification"),
     new SlashCommandBuilder().setName("status").setDescription("Check live status of script & key servers"),
@@ -739,6 +799,18 @@ function isAskingForKey(rawContent) {
     ];
     const isShortDirectAsk = /^(get\s*)?(the\s*)?(key|keys|kye)$/.test(text);
     return isShortDirectAsk || intentPatterns.some((r) => r.test(text));
+}
+
+function isAskingToValidateKey(rawContent) {
+    if (!rawContent || typeof rawContent !== "string") return false;
+    const text = rawContent.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    if (!text || text.length > 120) return false;
+    return (
+        /\bvalidate\b.*\bkey\b/.test(text) ||
+        /\bcheck\b.*\bkey\b/.test(text) ||
+        /\bkey\b.*\b(valid|validity|status|expire|expired|days|hours)\b/.test(text) ||
+        /^(validate\s+my\s+key|check\s+my\s+key|key\s+validity)$/.test(text)
+    );
 }
 
 const SCAM_PATTERNS = [
@@ -889,38 +961,119 @@ function suggestionButtons(s) {
     )];
 }
 
-// Per-user key guide — includes BOTH clickable link and raw copyable URL
-function buildKeyGuideEmbed(entry, userId) {
+// Per-user key guide DM embed — includes plan validity days/hours, half-encrypted key ref, URL
+function buildKeyDMEmbed(entry, userId) {
     const personalUrl = getUserKeyUrl(userId);
+    const crypt = getUserKeyCrypto(userId);
+    const validityField = buildValidityFieldValue(userId);
+
     return new EmbedBuilder()
         .setColor(KNOX)
-        .setTitle(`${entry.emoji} ${entry.label} · How to Get Your Key (Super Simple)`)
+        .setTitle(`${entry.emoji} ${entry.label} · Your Key Guide, Plan & Validation`)
         .setDescription(
-            "**🎯 Everyone can do this — no tech knowledge needed!**\n\n" +
-            "**Step 1 — Copy this code**\n" +
-            "```lua\n" + LOADSTRING + "\n```\n" +
-            "**Step 2 — Paste it into your executor and press Run**\n" +
-            "Wait a few seconds. A **Panda Auth** page will open in your browser.\n\n" +
-            "**Step 3 — Click \"Get Key\" on that page**\n" +
-            "Complete the quick verification. A key will appear — copy it.\n\n" +
-            "**Step 4 — Paste the key back into the script**\n" +
-            "Done! Your key is now linked to your device and Void Hub will unlock."
+            "**🎯 Everyone can do this — no tech knowledge needed!**\n" +
+            "📩 *This guide is sent every time you generate your key.*"
         )
         .addFields(
             {
-                name: "🎁 Your Personal Key Link",
-                value: userId
-                    ? `**[Click here to get your key](${personalUrl})**\n\`${personalUrl}\`\nThis link is tied to **your Discord account** — don't share it.`
-                    : `[Click here to get your key](${personalUrl})\n\`${personalUrl}\``,
+                name: "📋 Your Current Plan & Validation Time",
+                value: validityField,
                 inline: false,
             },
-            { name: "🤔 What is Panda Auth?", value: "Panda Auth is the official key website. It proves you're a real person and stops fake copies of Void Hub from spreading.", inline: false },
-            { name: "🔒 What is Knox Security?", value: "Knox Security locks your key to your device (called HWID). This stops other people from stealing or sharing your key.", inline: false },
-            { name: "⏱ How long does my key last?", value: "Free Panda Auth keys are short-lived. For **2–21 days** of access + multiple device slots, check `/buy` for Silver (₹10), Gold (₹30), or Platinum (₹100).", inline: false },
-            { name: "🆘 Stuck? Need help?", value: `Open a ticket with \`/ticket\` or join the Discord: ${DISCORD_INVITE}`, inline: false },
+            {
+                name: "🔐 Your Half-Encrypted Key Reference",
+                value:
+                    `\`${crypt.maskedDisplay}\`\n` +
+                    `🔒 *Second half is encrypted for security so others cannot copy or share it.*\n` +
+                    `🛡️ **To check validity:** come to our Discord server and search **\`validate my key\`** or run **\`/validate\`**.`,
+                inline: false,
+            },
+            {
+                name: "🔑 Your Personal Panda Auth Link",
+                value: `**[Click here to get your key](${personalUrl})**\n\`${personalUrl}\`\nThis link is tied to **your Discord account** — don't share it.`,
+                inline: false,
+            },
+            {
+                name: "🛠️ Step-by-Step to Get Your Key",
+                value:
+                    "**1.** Copy this code:\n```lua\n" + LOADSTRING + "\n```\n" +
+                    "**2.** Paste it into your executor and press Run. A **Panda Auth** page opens in your browser.\n" +
+                    "**3.** Click **Get Key**, complete verification, copy the key shown.\n" +
+                    "**4.** Paste the key back into the script. Done ✅",
+                inline: false,
+            },
+            { name: "🤔 What is Panda Auth?", value: "Panda Auth proves you're a real person and stops fake copies of Void Hub.", inline: false },
+            { name: "🔒 What is Knox Security?", value: "Knox Security locks your key to your device (HWID) so others can't steal/share it.", inline: false },
+            { name: "💳 Need More Time?", value: `Silver ₹10 (2 days) · Gold ₹30 (7 days) · Platinum ₹100 (3 weeks). Run \`/buy\` or visit ${WEBSITE_URL}`, inline: false },
+            { name: "🆘 Stuck? Need help?", value: `Open a ticket with \`/ticket\` or join ${DISCORD_INVITE}`, inline: false },
         )
-        .setFooter({ text: `Void Hub ${VERSION} · Simple Key Guide` })
+        .setFooter({ text: `Void Hub ${VERSION} · DM Key Guide · Validate via /validate` })
         .setTimestamp();
+}
+
+// Validation DM embed
+function buildValidationEmbed(userId, providedKey) {
+    const crypt = getUserKeyCrypto(userId);
+    const v = getUserValidity(userId);
+    const now = Date.now();
+
+    let keyCheckText = "";
+    if (providedKey) {
+        const clean = String(providedKey).trim().toUpperCase();
+        const matchesRef = clean.includes(crypt.shortRef) || crypt.maskedDisplay.toUpperCase().includes(clean);
+        keyCheckText = matchesRef
+            ? `✅ **Key reference matches your Discord account** (\`${crypt.shortRef}\`)`
+            : `⚠️ Provided key reference does **not** match your account's reference (\`${crypt.shortRef}\`)`;
+    } else {
+        keyCheckText = `🔎 Checking key reference for <@${userId}> · Ref: \`${crypt.shortRef}\``;
+    }
+
+    const statusLine = v.active
+        ? `🟢 **VALID — ${v.plan.emoji} ${v.plan.name} Plan active**`
+        : `🔴 **INVALID / NO ACTIVE PAID PLAN**`;
+
+    const embed = new EmbedBuilder()
+        .setColor(v.active ? KNOX : EMBER)
+        .setTitle("🛡️ Void Hub · Key Validity Check")
+        .setDescription(statusLine)
+        .addFields(
+            {
+                name: "⏳ Validity Duration",
+                value: v.active
+                    ? `Remaining: \`${v.remainingText}\`\nExpires: <t:${Math.floor(v.expiresAt / 1000)}:R> (<t:${Math.floor(v.expiresAt / 1000)}:f>)`
+                    : "No active paid plan (expired or never purchased).\nFree Panda Auth keys are short-lived.",
+                inline: false,
+            },
+            {
+                name: "🔐 Masked Key Reference (Half Encrypted)",
+                value: `\`${crypt.maskedDisplay}\`\nSecond half encrypted/hidden so others can't steal it.`,
+                inline: false,
+            },
+            {
+                name: "🧾 Key Check",
+                value: keyCheckText,
+                inline: false,
+            },
+            {
+                name: "🖥️ HWID / Device Slots",
+                value: v.active ? `\`${v.hwidSlots}\` slot(s) allowed on your ${v.plan.name} plan` : "No slots active",
+                inline: true,
+            },
+            {
+                name: "🔑 Key URL (your account)",
+                value: `[Open Panda Auth](${getUserKeyUrl(userId)})`,
+                inline: true,
+            },
+            {
+                name: "💳 Renew / Upgrade",
+                value: `Run \`/buy\` in Discord · Silver ₹10 · Gold ₹30 · Platinum ₹100`,
+                inline: false,
+            },
+        )
+        .setFooter({ text: `Void Hub ${VERSION} · Validated at ${new Date(now).toISOString()}` })
+        .setTimestamp();
+
+    return embed;
 }
 
 function buildScriptEmbed(entry) {
@@ -1297,7 +1450,7 @@ client.on("presenceUpdate", async (oldPresence, newPresence) => {
 });
 
 // ─────────────────────────────────────────────────────────────
-//  MESSAGE CREATE — Auto-Support + Anti-Scam
+//  MESSAGE CREATE — Auto-Support + Anti-Scam + "validate my key"
 // ─────────────────────────────────────────────────────────────
 client.on("messageCreate", async (message) => {
     try {
@@ -1325,6 +1478,34 @@ client.on("messageCreate", async (message) => {
             }
         }
 
+        // ── "validate my key" / "check key validity" trigger ──
+        if (isAskingToValidateKey(message.content)) {
+            const now = Date.now();
+            const lastUsed = autoReplyCooldowns.get(`validate:${message.author.id}`) || 0;
+            if (now - lastUsed < AUTO_REPLY_COOLDOWN_MS) return;
+            autoReplyCooldowns.set(`validate:${message.author.id}`, now);
+
+            const embed = buildValidationEmbed(message.author.id, null);
+            const components = [keyLinkButtons(message.author.id)];
+
+            try {
+                await message.author.send({ embeds: [embed], components });
+                await message.reply({
+                    content: `📩 <@${message.author.id}> I've sent your key validity & remaining days/hours to your **DMs**!`,
+                    allowedMentions: { repliedUser: false },
+                }).catch(() => {});
+            } catch (dmErr) {
+                // Fallback if DMs closed
+                await message.reply({
+                    content: `⚠️ I couldn't DM you (DMs may be closed). Here's your key validity:`,
+                    embeds: [embed],
+                    components,
+                    allowedMentions: { repliedUser: true },
+                }).catch(() => {});
+            }
+            return;
+        }
+
         if (!isAskingForKey(message.content)) return;
         const now = Date.now();
         const lastUsed = autoReplyCooldowns.get(message.author.id) || 0;
@@ -1333,6 +1514,9 @@ client.on("messageCreate", async (message) => {
         bumpStat("autoRepliesSent");
 
         const personalUrl = getUserKeyUrl(message.author.id);
+        const crypt = getUserKeyCrypto(message.author.id);
+        const v = getUserValidity(message.author.id);
+
         const keyEmbed = new EmbedBuilder()
             .setColor(EMBER).setTitle("🔑 How to Get Your Void Hub Key")
             .setDescription(
@@ -1344,9 +1528,13 @@ client.on("messageCreate", async (message) => {
                 "**2.** A **Panda Auth** page opens in your browser — click **Get Key**.\n" +
                 "**3.** Complete the quick verification, then copy the key shown.\n" +
                 "**4.** Paste the key back into the script. Done ✅\n\n" +
+                `⏳ **Plan validity:** ${v.active ? `\`${v.remainingText}\` remaining` : "No active paid plan"}\n` +
+                `🔐 **Key ref:** \`${crypt.maskedDisplay}\`\n` +
+                `🛡️ To validate, come to Discord and search **\`validate my key\`**.\n\n` +
                 `💳 **Want longer access?** Silver ₹10 (2 days) · Gold ₹30 (7 days) · Platinum ₹100 (3 weeks). Run \`/buy\`.`
             )
             .setFooter({ text: `VOID HUB HELPER • Auto-Support • ${VERSION}` });
+
         try {
             await message.reply({
                 embeds: [keyEmbed],
@@ -1606,10 +1794,10 @@ client.on("interactionCreate", async (interaction) => {
                 });
             }
 
-            // /key — send guide + personal URL to DMs (fallback to ephemeral if closed)
+            // /key — send DM with key guide + plan validity days/hours + half-encrypted key ref
             if (interaction.commandName === "key") {
                 const entry = SCRIPTS[0]; // Blox Fruits
-                const embed = buildKeyGuideEmbed(entry, interaction.user.id);
+                const embed = buildKeyDMEmbed(entry, interaction.user.id);
                 const components = [keyLinkButtons(interaction.user.id)];
 
                 await interaction.deferReply({ ephemeral: true }).catch(() => {});
@@ -1617,12 +1805,35 @@ client.on("interactionCreate", async (interaction) => {
                 try {
                     await interaction.user.send({ embeds: [embed], components });
                     return interaction.editReply({
-                        content: "✅ I've sent your personal key guide, URL, and button to your **DMs**! 📩\n*If you didn't receive it, make sure your Discord DMs are open.*",
+                        content: "✅ Sent to your **DMs** — includes your key guide, current plan validity (days/hours), half-encrypted key reference, and personal Panda Auth URL.\n*To re-check anytime, come to Discord and search **`validate my key`** or use `/validate`.*",
                     }).catch(() => {});
                 } catch (dmErr) {
                     console.warn("[Void Hub] Could not DM user on /key:", errMsg(dmErr));
                     return interaction.editReply({
-                        content: "⚠️ I couldn't DM you (your DMs may be closed). Here is your key guide and URL instead:",
+                        content: "⚠️ I couldn't DM you (your DMs may be closed). Here is your key guide, validity, and URL instead:",
+                        embeds: [embed],
+                        components,
+                    }).catch(() => {});
+                }
+            }
+
+            // /validate — check key validity & send to DMs
+            if (interaction.commandName === "validate") {
+                const providedKey = interaction.options.getString("key") || null;
+                const embed = buildValidationEmbed(interaction.user.id, providedKey);
+                const components = [keyLinkButtons(interaction.user.id)];
+
+                await interaction.deferReply({ ephemeral: true }).catch(() => {});
+
+                try {
+                    await interaction.user.send({ embeds: [embed], components });
+                    return interaction.editReply({
+                        content: "✅ Key validity & remaining days/hours sent to your **DMs**! 📩",
+                    }).catch(() => {});
+                } catch (dmErr) {
+                    console.warn("[Void Hub] Could not DM user on /validate:", errMsg(dmErr));
+                    return interaction.editReply({
+                        content: "⚠️ I couldn't DM you (DMs may be closed). Here is your key validity check:",
                         embeds: [embed],
                         components,
                     }).catch(() => {});
@@ -1723,7 +1934,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setColor(EMBER).setTitle("🛠 Void Hub · Help Menu")
                     .setDescription(
                         "**Core Commands**\n" +
-                        "`/script` · `/key` · `/buy` · `/payment` · `/status`\n" +
+                        "`/script` · `/key` · `/validate` · `/buy` · `/payment` · `/status`\n" +
                         "`/features` · `/hitfix` · `/security` · `/updatelog`\n" +
                         "`/credits` · `/website` · `/help` · `/ping`\n\n" +
                         "**Account & Purchases**\n" +
@@ -1732,7 +1943,8 @@ client.on("interactionCreate", async (interaction) => {
                         "`/ticket` · `/close` · `/suggest` · `/faq` · `/stats` · `/online`\n\n" +
                         "**Admin Only**\n" +
                         "`/gencode` · `/announce` · `/config` · `/postupdate` · `/tuktuk`\n\n" +
-                        "💬 **Just ask \"where key?\" in chat** — the bot auto-replies with key steps."
+                        "💬 **Just ask \"where key?\" in chat** — the bot auto-replies with key steps.\n" +
+                        "🛡️ **Type \"validate my key\" in chat** — the bot DMs your key validity & remaining days/hours."
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
@@ -1747,18 +1959,19 @@ client.on("interactionCreate", async (interaction) => {
                     target = targetUser;
                 }
                 const u = getUser(target.id);
-                const now = Date.now();
-                const active = u.plan && u.planExpiresAt && u.planExpiresAt > now;
-                const plan = active ? PLANS[u.plan] : null;
+                const v = getUserValidity(target.id);
+                const crypt = getUserKeyCrypto(target.id);
                 const embed = new EmbedBuilder()
-                    .setColor(active ? plan.color : INK)
+                    .setColor(v.active ? v.plan.color : INK)
                     .setTitle(`👤 ${target.username} · Void Hub Profile`)
                     .setThumbnail(target.displayAvatarURL())
                     .addFields(
-                        { name: "Plan", value: active ? `${plan.emoji} ${plan.name}` : "❌ No active plan", inline: true },
-                        { name: "Expires", value: active ? `<t:${Math.floor(u.planExpiresAt / 1000)}:R>` : "—", inline: true },
-                        { name: "HWID Slots", value: active ? `${u.hwidSlots}` : "0", inline: true },
+                        { name: "Plan", value: v.active ? `${v.plan.emoji} ${v.plan.name}` : "❌ No active plan", inline: true },
+                        { name: "Expires", value: v.active ? `<t:${Math.floor(v.expiresAt / 1000)}:R>` : "—", inline: true },
+                        { name: "Remaining", value: v.active ? `\`${v.remainingText}\`` : "—", inline: true },
+                        { name: "HWID Slots", value: v.active ? `${v.hwidSlots}` : "0", inline: true },
                         { name: "Trial Used", value: u.trialUsed ? "Yes" : "No", inline: true },
+                        { name: "Key Ref (Encrypted)", value: `\`${crypt.maskedDisplay}\``, inline: false },
                         { name: "Payments", value: `${u.payments.length}`, inline: true },
                         { name: "Vouches", value: `${u.vouches.length}`, inline: true },
                     )
@@ -1915,7 +2128,8 @@ client.on("interactionCreate", async (interaction) => {
                 const embed = new EmbedBuilder()
                     .setColor(LIME).setTitle("❓ Void Hub · FAQ")
                     .addFields(
-                        { name: "🔑 How do I get a key?", value: "Run `/key`. It shows 4 easy steps. No tech knowledge needed!", inline: false },
+                        { name: "🔑 How do I get a key?", value: "Run `/key`. It sends the guide + URL to your DMs.", inline: false },
+                        { name: "🛡 How do I validate my key?", value: "Come to Discord and run `/validate` or type `validate my key` in chat — bot DMs your validity & remaining days/hours.", inline: false },
                         { name: "🆓 Is it free?", value: "One-time **free trial** via `/trial` (1 day, 1 slot). Paid plans: Silver ₹10, Gold ₹30, Platinum ₹100. See `/buy`.", inline: false },
                         { name: "⏱ How long do keys last?", value: "Silver 2 days · Gold 7 days · Platinum 21 days. Check `/profile` for your expiry.", inline: false },
                         { name: "👥 How many accounts?", value: "Silver 3 · Gold 5 · Platinum 10 (HWID-locked slots).", inline: false },
@@ -2146,11 +2360,14 @@ client.on("interactionCreate", async (interaction) => {
                 });
             }
             if (interaction.customId === "pick_key") {
-                return safeReply(interaction, {
-                    embeds: [buildKeyGuideEmbed(entry, interaction.user.id)],
-                    components: [keyLinkButtons(interaction.user.id)],
-                    ephemeral: true,
-                });
+                const embed = buildKeyDMEmbed(entry, interaction.user.id);
+                const components = [keyLinkButtons(interaction.user.id)];
+                try {
+                    await interaction.user.send({ embeds: [embed], components });
+                    return safeReply(interaction, { content: "✅ Sent to your **DMs**!", ephemeral: true });
+                } catch {
+                    return safeReply(interaction, { embeds: [embed], components, ephemeral: true });
+                }
             }
         }
     } catch (e) {

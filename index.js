@@ -1,8 +1,16 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v1.5.1
-// Hardened Edition: beginner-friendly key flow, presence tracking for
-// developer & manager (posts to channel 1586039687338795205), 17 layers
-// of exception handling, atomic DB, tickets, trials, redeem codes,
-// suggestions, payment approval.
+// index.js — Void Hub Discord Bot · Beyond the Limits · v2.0.0 (Reworked Edition)
+// Merged with Quantum System "Update Log" visual style + animated reveal.
+// Original features preserved: beginner-friendly key flow, presence tracking,
+// exception handling, atomic DB, tickets, trials, redeem codes, suggestions,
+// payment approval, anti-scam, audit logs.
+//
+// NEW in v2.0.0:
+//   • Animated "Update Log" card (banner → title → meta → sections → how-to → buttons)
+//   • Components V2 container (purple accent bar, media gallery, separators)
+//     with automatic fallback to classic embeds on older discord.js builds.
+//   • Update Log buttons: Suggestion / Report / Get Script / Buy Permanent Key
+//   • /updatelog and /postupdate slash commands
+//   • GIF banner support for real animation (set UPDATE_BANNER_URL to a .gif)
 require("dotenv").config();
 const http = require("http");
 const fs = require("fs");
@@ -27,6 +35,24 @@ const {
 } = require("discord.js");
 
 // ─────────────────────────────────────────────────────────────
+//  OPTIONAL: Components V2 builders (discord.js v14.19+)
+// ─────────────────────────────────────────────────────────────
+let V2 = null;
+try {
+    const djs = require("discord.js");
+    if (djs.ContainerBuilder && djs.TextDisplayBuilder && djs.MediaGalleryBuilder && djs.SeparatorBuilder) {
+        V2 = {
+            ContainerBuilder: djs.ContainerBuilder,
+            TextDisplayBuilder: djs.TextDisplayBuilder,
+            MediaGalleryBuilder: djs.MediaGalleryBuilder,
+            MediaGalleryItemBuilder: djs.MediaGalleryItemBuilder,
+            SeparatorBuilder: djs.SeparatorBuilder,
+            MessageFlags: djs.MessageFlags,
+        };
+    }
+} catch { /* ignore — fallback to embeds */ }
+
+// ─────────────────────────────────────────────────────────────
 //  CONFIG
 // ─────────────────────────────────────────────────────────────
 const TOKEN = process.env.TOKEN;
@@ -41,8 +67,15 @@ const VOUCH_CHANNEL_ID = process.env.VOUCH_CHANNEL_ID || null;
 const SUGGESTION_CHANNEL_ID = process.env.SUGGESTION_CHANNEL_ID || null;
 const BUYER_ROLE_ID = process.env.BUYER_ROLE_ID || null;
 const TRIAL_ROLE_ID = process.env.TRIAL_ROLE_ID || null;
-// v1.5.1 — online alerts posted here by default
 const STATUS_CHANNEL_ID = process.env.STATUS_CHANNEL_ID || "1586039687338795205";
+const UPDATE_LOG_CHANNEL_ID = process.env.UPDATE_LOG_CHANNEL_ID || null;
+
+// Animation / update-log visuals (replace with your own GIF + icon URLs)
+const UPDATE_BANNER_URL = process.env.UPDATE_BANNER_URL || "https://i.imgur.com/8Q6Yb3K.gif"; // GIF → animates
+const UPDATE_ICON_URL = process.env.UPDATE_ICON_URL || "https://i.imgur.com/6f1kZ0H.png";
+const UPDATE_AUTHOR_ID = process.env.UPDATE_AUTHOR_ID || null;
+const UPDATE_AUTHOR_TAG = process.env.UPDATE_AUTHOR_TAG || "flazhygg";
+const UPDATE_ACCENT = 0x7C3AED; // purple accent bar
 
 const EMBER = 0xE8503A;
 const INK = 0x14110F;
@@ -53,7 +86,7 @@ const SILVER = 0xC0C0C0;
 const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
 
-const VERSION = "v1.5.1";
+const VERSION = "v2.0.0";
 const FOUNDER = "riely_doodle";
 const MANAGER = "xravan7180";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
@@ -67,6 +100,40 @@ const UPI_ID = "9535390468@fam";
 const LOADSTRING =
     'loadstring(game:HttpGet("https://raw.githubusercontent.com/darshithcd26-sys/VOID-HUB/refs/heads/main/MAIN"))()';
 
+// ─────────────────────────────────────────────────────────────
+//  UPDATE LOG DATA (mirrors the "Quantum System" card)
+// ─────────────────────────────────────────────────────────────
+const LATEST_UPDATE = {
+    id: "latest",
+    project: "API",
+    version: VERSION,
+    date: "31 December 2026",
+    authorTag: UPDATE_AUTHOR_TAG,
+    authorId: UPDATE_AUTHOR_ID,
+    banner: UPDATE_BANNER_URL,
+    icon: UPDATE_ICON_URL,
+    accent: UPDATE_ACCENT,
+    sections: [
+        {
+            label: "Improved",
+            emoji: "💠",
+            items: [
+                "Webhook Fruit Notify (stable)",
+                "Api Browser (stable)",
+            ],
+        },
+    ],
+    howTo: "Run your script again. It always loads the newest version.",
+    buyUrl: WEBSITE_URL,
+};
+
+function getUpdateLog(id) {
+    return id === LATEST_UPDATE.id ? LATEST_UPDATE : LATEST_UPDATE;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  PLANS
+// ─────────────────────────────────────────────────────────────
 const PLANS = {
     silver: {
         id: "silver", name: "Silver", emoji: "🥈", color: SILVER,
@@ -113,12 +180,12 @@ const PLANS = {
 };
 
 const SCRIPTS = [
-    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v1.5.1" },
+    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.0.0" },
 ];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
 // ─────────────────────────────────────────────────────────────
-//  PRESENCE TRACKER (dev + manager online alerts)
+//  PRESENCE TRACKER
 // ─────────────────────────────────────────────────────────────
 const ONLINE_TRACKER = {
     developer: {
@@ -132,7 +199,7 @@ const ONLINE_TRACKER = {
         message: process.env.MANAGER_ONLINE_MSG || "🛡 Server Manager xravan7180 is now ONLINE",
     },
 };
-const lastStatus = new Map(); // userId -> "online" | "idle" | "dnd" | "offline"
+const lastStatus = new Map();
 
 function matchTrackedUser(user) {
     if (!user) return null;
@@ -159,6 +226,8 @@ function errMsg(e) {
     if (e.name === "AbortError") return "Request timed out";
     return e.message || String(e);
 }
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function safeReply(interaction, payload) {
     try {
@@ -217,7 +286,7 @@ async function fetchWithTimeout(url, opts = {}, ms = 5000) {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  DATA STORE (atomic + backup + recovery)
+//  DATA STORE
 // ─────────────────────────────────────────────────────────────
 const DATA_DIR = path.join(__dirname, "data");
 const DATA_FILE = path.join(DATA_DIR, "vh-data.json");
@@ -252,7 +321,7 @@ function loadDB() {
     if (fs.existsSync(DATA_FILE)) {
         try {
             db = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
-            try { fs.copyFileSync(DATA_FILE, BACKUP_FILE); } catch { /* best-effort backup */ }
+            try { fs.copyFileSync(DATA_FILE, BACKUP_FILE); } catch { /* best-effort */ }
         } catch (e) {
             console.warn("[Void Hub] DB corrupt, trying backup:", errMsg(e));
             if (fs.existsSync(BACKUP_FILE)) {
@@ -352,14 +421,12 @@ async function logAction(guild, title, description, color = EMBER) {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  ONLINE STATUS NOTIFIER (v1.5.1 — hardened + embed + multi-guild)
+//  ONLINE STATUS NOTIFIER
 // ─────────────────────────────────────────────────────────────
 async function notifyOnlineStatus(guild, message) {
     console.log(`[Void Hub] ${message}`);
-
     if (!STATUS_CHANNEL_ID) return;
 
-    // Try the passed guild first, then scan every guild the bot is in
     let ch = null;
     if (guild) ch = await safeFetchChannel(guild, STATUS_CHANNEL_ID);
     if (!ch) {
@@ -368,13 +435,12 @@ async function notifyOnlineStatus(guild, message) {
             if (ch) break;
         }
     }
-
     if (!ch) {
-        console.error(`[Void Hub] ❌ Status channel ${STATUS_CHANNEL_ID} not found — bot may not be in that server or lacks access.`);
+        console.error(`[Void Hub] ❌ Status channel ${STATUS_CHANNEL_ID} not found.`);
         return;
     }
     if (!ch.isTextBased()) {
-        console.error(`[Void Hub] ❌ Channel ${STATUS_CHANNEL_ID} is not a text channel.`);
+        console.error(`[Void Hub] ❌ Channel ${STATUS_CHANNEL_ID} is not text-based.`);
         return;
     }
 
@@ -387,7 +453,7 @@ async function notifyOnlineStatus(guild, message) {
 
     const sent = await safeSend(ch, { embeds: [embed] });
     if (!sent) {
-        console.error(`[Void Hub] ❌ Could not send to channel ${STATUS_CHANNEL_ID}. Check Send Messages + Embed Links permissions.`);
+        console.error(`[Void Hub] ❌ Could not send to channel ${STATUS_CHANNEL_ID}.`);
     }
 }
 
@@ -404,7 +470,7 @@ async function probeUrl(url) {
     try {
         const res = await fetchWithTimeout(url, { method: "GET" }, 5000);
         return { ok: res.ok, status: res.status, latency: Date.now() - t0, checkedAt: Date.now() };
-    } catch (e) {
+    } catch {
         return { ok: false, status: 0, latency: -1, checkedAt: Date.now() };
     }
 }
@@ -431,7 +497,10 @@ const commands = [
     new SlashCommandBuilder().setName("features").setDescription("View Void Hub Blox Fruits features"),
     new SlashCommandBuilder().setName("hitfix").setDescription("Learn about the Dynamic Common Hit engine (241/109)"),
     new SlashCommandBuilder().setName("security").setDescription("Learn how we keep your key safe"),
-    new SlashCommandBuilder().setName("changelog").setDescription("View Void Hub version changelog"),
+    new SlashCommandBuilder().setName("changelog").setDescription("View the Void Hub update log (animated card)"),
+    new SlashCommandBuilder().setName("updatelog").setDescription("View the latest Void Hub update log (animated card)"),
+    new SlashCommandBuilder().setName("postupdate").setDescription("(Admin) Post the latest animated update log")
+        .addChannelOption((o) => o.setName("channel").setDescription("Channel to post in (optional)").setRequired(false)),
     new SlashCommandBuilder().setName("credits").setDescription("Credits & founder info"),
     new SlashCommandBuilder().setName("website").setDescription("Open the official Void Hub website"),
     new SlashCommandBuilder().setName("help").setDescription("Interactive Void Hub help menu"),
@@ -519,7 +588,7 @@ const SCAM_PATTERNS = [
 ];
 
 // ─────────────────────────────────────────────────────────────
-//  EMBED BUILDERS
+//  EMBED BUILDERS (original)
 // ─────────────────────────────────────────────────────────────
 function baseEmbed(title, description) {
     return new EmbedBuilder()
@@ -650,7 +719,6 @@ function suggestionButtons(s) {
     )];
 }
 
-// ── BEGINNER-FRIENDLY KEY EMBED ──
 function buildKeyGuideEmbed(entry) {
     return new EmbedBuilder()
         .setColor(KNOX)
@@ -674,6 +742,183 @@ function buildKeyGuideEmbed(entry) {
         )
         .setFooter({ text: `Void Hub ${VERSION} · Simple Key Guide` })
         .setTimestamp();
+}
+
+// ─────────────────────────────────────────────────────────────
+//  UPDATE LOG — COMPONENTS V2 BUILDER (exact card style)
+// ─────────────────────────────────────────────────────────────
+function updateButtonRows(log) {
+    const id = log.id || "latest";
+    const row1 = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`ul:suggest:${id}`).setLabel("Suggestion").setEmoji("💡").setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(`ul:report:${id}`).setLabel("Report").setEmoji("🚩").setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(`ul:script:${id}`).setLabel("Get Script").setEmoji("⚡").setStyle(ButtonStyle.Success),
+    );
+    const row2 = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel("Buy Permanent Key").setEmoji("🔑").setStyle(ButtonStyle.Link).setURL(log.buyUrl || WEBSITE_URL),
+    );
+    return [row1, row2];
+}
+
+function updateMetaLine(log) {
+    const total = log.sections.reduce((a, s) => a + s.items.length, 0);
+    const author = log.authorId ? `<@${log.authorId}>` : `\`@${log.authorTag}\``;
+    return `**${total}** changes · \`${log.date}\` · by ${author}`;
+}
+
+function buildUpdateContainer(log, stage = 99) {
+    const c = new V2.ContainerBuilder().setAccentColor(log.accent);
+
+    // 1. Banner (Media Gallery) — top of card, animates if GIF
+    if (log.banner) {
+        c.addMediaGalleryComponents(
+            new V2.MediaGalleryBuilder().addItems(
+                new V2.MediaGalleryItemBuilder().setURL(log.banner)
+            )
+        );
+    }
+
+    // 2. Project title
+    c.addTextDisplayComponents(new V2.TextDisplayBuilder().setContent(`## ${log.project}`));
+
+    // 3. Metadata line
+    if (stage >= 1) {
+        c.addTextDisplayComponents(new V2.TextDisplayBuilder().setContent(updateMetaLine(log)));
+    }
+
+    // 4. Sections
+    if (stage >= 2) {
+        c.addSeparatorComponents(new V2.SeparatorBuilder());
+        for (const s of log.sections) {
+            c.addTextDisplayComponents(
+                new V2.TextDisplayBuilder().setContent(`${s.emoji} **${s.label}** \`${s.items.length}\``)
+            );
+            c.addTextDisplayComponents(
+                new V2.TextDisplayBuilder().setContent(s.items.map((i) => `> • ${i}`).join("\n"))
+            );
+        }
+    }
+
+    // 5. How to get it
+    if (stage >= 3) {
+        c.addSeparatorComponents(new V2.SeparatorBuilder());
+        c.addTextDisplayComponents(
+            new V2.TextDisplayBuilder().setContent(`**How to get it**\n${log.howTo}`)
+        );
+    }
+
+    // 6. Buttons
+    if (stage >= 4) {
+        const rows = updateButtonRows(log);
+        c.addActionRowComponents(rows[0], rows[1]);
+    }
+
+    return c;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  UPDATE LOG — CLASSIC EMBED FALLBACK
+// ─────────────────────────────────────────────────────────────
+function buildUpdateEmbeds(log, stage = 99) {
+    const embeds = [];
+
+    if (log.banner) {
+        embeds.push(new EmbedBuilder().setColor(log.accent).setImage(log.banner));
+    }
+
+    const main = new EmbedBuilder().setColor(log.accent).setTitle(log.project);
+    if (log.icon) main.setThumbnail(log.icon);
+
+    if (stage >= 1) main.setDescription(updateMetaLine(log));
+
+    if (stage >= 2) {
+        for (const s of log.sections) {
+            main.addFields({
+                name: `${s.emoji} ${s.label} \`${s.items.length}\``,
+                value: s.items.map((i) => `> • ${i}`).join("\n"),
+            });
+        }
+    }
+
+    if (stage >= 3) {
+        main.addFields({ name: "How to get it", value: log.howTo });
+    }
+
+    embeds.push(main);
+    return embeds;
+}
+
+// ─────────────────────────────────────────────────────────────
+//  UPDATE LOG — ANIMATION ENGINE
+// ─────────────────────────────────────────────────────────────
+function updatePayload(log, stage) {
+    if (V2) {
+        return {
+            components: [buildUpdateContainer(log, stage)],
+            flags: V2.MessageFlags.IsComponentsV2,
+        };
+    }
+    return {
+        embeds: buildUpdateEmbeds(log, stage),
+        components: stage >= 4 ? updateButtonRows(log) : [],
+    };
+}
+
+/**
+ * Reveals the update card in stages: banner → meta → sections → how-to → buttons.
+ * Works with a TextChannel or a ChatInputCommandInteraction.
+ */
+async function animateUpdateLog(target, log) {
+    const isInteraction = typeof target.editReply === "function";
+
+    const sendStage = async (stage) => {
+        const payload = updatePayload(log, stage);
+        if (isInteraction) {
+            try {
+                if (target.deferred || target.replied) return await target.editReply(payload);
+                return await target.reply(payload);
+            } catch (e) {
+                console.error("[Void Hub] animate reply failed:", errMsg(e));
+                return null;
+            }
+        }
+        return safeSend(target, payload);
+    };
+
+    const editStage = async (stage, msg) => {
+        const payload = updatePayload(log, stage);
+        try {
+            if (isInteraction) return await target.editReply(payload);
+            return await msg.edit(payload);
+        } catch (e) {
+            console.error("[Void Hub] animate edit failed:", errMsg(e));
+            return null;
+        }
+    };
+
+    // Stage 0 — banner + title appears
+    let msg = null;
+    if (!isInteraction) {
+        msg = await sendStage(0);
+        if (!msg) return null;
+    } else {
+        await sendStage(0);
+    }
+
+    // Progressive reveal
+    await sleep(650);
+    await editStage(1, msg);
+
+    await sleep(650);
+    await editStage(2, msg);
+
+    await sleep(600);
+    await editStage(3, msg);
+
+    await sleep(500);
+    await editStage(4, msg);
+
+    return msg;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -720,7 +965,7 @@ async function checkTrackedPresencesOnStartup() {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  STARTUP HEARTBEAT (v1.5.1 — confirms status channel works)
+//  STARTUP HEARTBEAT
 // ─────────────────────────────────────────────────────────────
 async function sendStartupHeartbeat() {
     try {
@@ -769,6 +1014,8 @@ client.once("ready", async () => {
     console.log(`[Void Hub] Developer: ${FOUNDER}`);
     console.log(`[Void Hub] Server Manager: ${MANAGER}`);
     console.log(`[Void Hub] Status channel: ${STATUS_CHANNEL_ID}`);
+    console.log(`[Void Hub] Update log channel: ${UPDATE_LOG_CHANNEL_ID || "not set"}`);
+    console.log(`[Void Hub] Components V2: ${V2 ? "ENABLED" : "fallback embeds"}`);
     console.log(`[Void Hub] Plans: Silver ₹10 · Gold ₹30 · Platinum ₹100`);
     console.log("─".repeat(60));
 
@@ -813,7 +1060,7 @@ client.once("ready", async () => {
 });
 
 // ─────────────────────────────────────────────────────────────
-//  PRESENCE UPDATE (dev & manager online alerts → channel)
+//  PRESENCE UPDATE
 // ─────────────────────────────────────────────────────────────
 client.on("presenceUpdate", async (oldPresence, newPresence) => {
     try {
@@ -821,7 +1068,7 @@ client.on("presenceUpdate", async (oldPresence, newPresence) => {
         if (!user) return;
 
         const match = matchTrackedUser(user);
-        if (!match) return; // quick filter — ignore all other users
+        if (!match) return;
 
         const was = lastStatus.get(user.id) || oldPresence?.status || "offline";
         const now = newPresence.status || "offline";
@@ -845,7 +1092,6 @@ client.on("messageCreate", async (message) => {
     try {
         if (!message || message.author?.bot || !message.guild) return;
 
-        // Anti-scam
         if (!isAdmin(message.member) && !message.channel.name?.startsWith("ticket-")) {
             if (SCAM_PATTERNS.some((re) => re.test(message.content))) {
                 if (LOG_CHANNEL_ID) {
@@ -868,7 +1114,6 @@ client.on("messageCreate", async (message) => {
             }
         }
 
-        // Auto-support
         if (!isAskingForKey(message.content)) return;
         const now = Date.now();
         const lastUsed = autoReplyCooldowns.get(message.author.id) || 0;
@@ -905,6 +1150,53 @@ client.on("interactionCreate", async (interaction) => {
             const plan = PLANS[interaction.customId.split(":")[1]];
             if (!plan) return safeReply(interaction, { content: "❌ Unknown plan.", ephemeral: true });
             return interaction.showModal(buildPaymentModal(plan));
+        }
+
+        // ── Update Log buttons ──
+        if (interaction.isButton() && interaction.customId.startsWith("ul:")) {
+            const [, action, logId] = interaction.customId.split(":");
+            const log = getUpdateLog(logId);
+
+            if (action === "suggest") {
+                const modal = new ModalBuilder()
+                    .setCustomId(`ulmodal:suggest:${logId}`)
+                    .setTitle("💡 Submit a Suggestion")
+                    .addComponents(new ActionRowBuilder().addComponents(
+                        new TextInputBuilder().setCustomId("content").setLabel("Your suggestion")
+                            .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(500)
+                            .setPlaceholder("Tell us what to improve or add...")
+                    ));
+                return interaction.showModal(modal);
+            }
+
+            if (action === "report") {
+                const modal = new ModalBuilder()
+                    .setCustomId(`ulmodal:report:${logId}`)
+                    .setTitle("🚩 Report an Issue")
+                    .addComponents(new ActionRowBuilder().addComponents(
+                        new TextInputBuilder().setCustomId("content").setLabel("Describe the issue")
+                            .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(500)
+                            .setPlaceholder("What broke? Include steps to reproduce...")
+                    ));
+                return interaction.showModal(modal);
+            }
+
+            if (action === "script") {
+                const embed = new EmbedBuilder()
+                    .setColor(EMBER).setTitle("⚡ Void Hub · Official Script")
+                    .setDescription("```lua\n" + LOADSTRING + "\n```")
+                    .addFields(
+                        { name: "🔗 Raw Endpoint", value: RAW_URL, inline: false },
+                        { name: "🔑 Key System", value: "Panda Auth + Knox Security", inline: true },
+                        { name: "🏆 Founder", value: `\`${FOUNDER}\``, inline: true },
+                        { name: "📌 Version", value: `${VERSION}`, inline: true },
+                    )
+                    .setFooter({ text: `Void Hub ${VERSION} · Beyond the Limits` }).setTimestamp();
+                return safeReply(interaction, { embeds: [embed], components: [linkButtons()], ephemeral: true });
+            }
+
+            // "buy" is a Link button, so no handler needed
+            return safeReply(interaction, { content: "💳 Use the Buy Permanent Key link button.", ephemeral: true });
         }
 
         // ── Payment approve/reject buttons ──
@@ -988,12 +1280,80 @@ client.on("interactionCreate", async (interaction) => {
             return safeReply(interaction, { content: dir === "up" ? "👍 Upvoted" : "👎 Downvoted", ephemeral: true });
         }
 
+        // ── Update Log modal submissions ──
+        if (interaction.isModalSubmit() && interaction.customId.startsWith("ulmodal:")) {
+            const [, action] = interaction.customId.split(":");
+            const content = (interaction.fields.getTextInputValue("content") || "").trim();
+
+            if (action === "suggest") {
+                if (!content) return safeReply(interaction, { content: "❌ Suggestion cannot be empty.", ephemeral: true });
+                const d = loadDB();
+                const id = `S-${d.nextIds.suggestion++}`;
+                const s = {
+                    id, userId: interaction.user.id, username: interaction.user.tag,
+                    content, upvotes: [], downvotes: [],
+                    messageId: null, channelId: SUGGESTION_CHANNEL_ID,
+                    at: Date.now(), status: "open",
+                };
+                d.suggestions[id] = s;
+                saveDB();
+                if (SUGGESTION_CHANNEL_ID) {
+                    const ch = await safeFetchChannel(interaction.guild, SUGGESTION_CHANNEL_ID);
+                    if (ch) {
+                        const msg = await safeSend(ch, { embeds: [buildSuggestionEmbed(s)], components: suggestionButtons(s) });
+                        if (msg) { s.messageId = msg.id; saveDB(); }
+                    }
+                }
+                return safeReply(interaction, { content: `✅ Suggestion \`${id}\` submitted. Thank you!`, ephemeral: true });
+            }
+
+            if (action === "report") {
+                if (!content) return safeReply(interaction, { content: "❌ Report cannot be empty.", ephemeral: true });
+                if (LOG_CHANNEL_ID) {
+                    const logCh = await safeFetchChannel(interaction.guild, LOG_CHANNEL_ID);
+                    if (logCh) {
+                        const embed = new EmbedBuilder()
+                            .setColor(EMBER).setTitle("🚩 New Update Log Report")
+                            .setDescription(content)
+                            .addFields(
+                                { name: "Reported By", value: `<@${interaction.user.id}> (\`${interaction.user.tag}\`)`, inline: true },
+                                { name: "Where", value: interaction.channel ? `<#${interaction.channel.id}>` : "Unknown", inline: true },
+                            )
+                            .setFooter({ text: `Void Hub ${VERSION} · Report` }).setTimestamp();
+                        await safeSend(logCh, { embeds: [embed] });
+                    }
+                }
+                return safeReply(interaction, { content: "✅ Report sent to the team. Thank you!", ephemeral: true });
+            }
+        }
+
         // ── Slash commands ──
         if (interaction.isChatInputCommand()) {
             if (!checkCooldown(interaction.user.id)) {
                 return safeReply(interaction, { content: "⏳ Slow down a moment before running another command.", ephemeral: true });
             }
             bumpCommandStat(interaction.commandName);
+
+            // ══════════ UPDATE LOG COMMANDS ══════════
+            if (interaction.commandName === "updatelog" || interaction.commandName === "changelog") {
+                // Animated card directly in the interaction response
+                return animateUpdateLog(interaction, LATEST_UPDATE);
+            }
+
+            if (interaction.commandName === "postupdate") {
+                if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
+                await interaction.deferReply({ ephemeral: true }).catch(() => {});
+                let targetCh = interaction.options.getChannel("channel");
+                if (!targetCh && UPDATE_LOG_CHANNEL_ID) {
+                    targetCh = await safeFetchChannel(interaction.guild, UPDATE_LOG_CHANNEL_ID);
+                }
+                if (!targetCh) targetCh = interaction.channel;
+                if (!targetCh || !targetCh.isTextBased?.()) {
+                    return interaction.editReply({ content: "❌ Target channel is not text-based." }).catch(() => {});
+                }
+                await animateUpdateLog(targetCh, LATEST_UPDATE);
+                return interaction.editReply({ content: `✅ Update log posted in <#${targetCh.id}>.` }).catch(() => {});
+            }
 
             // ══════════ CORE COMMANDS ══════════
             if (interaction.commandName === "script") {
@@ -1076,33 +1436,6 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · Secured by Knox Security` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
             }
-            if (interaction.commandName === "changelog") {
-                const embed = new EmbedBuilder()
-                    .setColor(EMBER).setTitle(`📜 Void Hub Changelog · ${VERSION}`)
-                    .setDescription(
-                        "**v1.5.1 — Presence Alerts → Channel**\n" +
-                        "• Dev/Manager online alerts now post to channel `1586039687338795205`\n" +
-                        "• Startup heartbeat message so you can confirm the channel works\n" +
-                        "• Improved error logging when channel is unreachable\n\n" +
-                        "**v1.5.0 — Beginner-Friendly Keys + Presence Tracking + Hardened Errors**\n" +
-                        "• Key guide rewritten in plain language (no jargon)\n" +
-                        "• Developer & Server Manager online alerts (console + status channel)\n" +
-                        "• `/online` command to check who's online\n" +
-                        "• 17 new exception-handling layers\n\n" +
-                        "**v1.4.0 — Extended Edition**\n" +
-                        "• Persistent JSON data store · Tickets · Trials · Redeem codes\n" +
-                        "• Suggestions with live voting · FAQ · Stats · History · Vouch\n" +
-                        "• Admin payment Approve / Reject with auto-role\n" +
-                        "• Auto-expire plans (hourly sweep)\n" +
-                        "• Anti-scam detection + audit logging\n\n" +
-                        "**v1.3.0 — Silver / Gold / Platinum Plans**\n" +
-                        "• Added ₹10 Silver · ₹30 Gold · ₹100 Platinum\n\n" +
-                        "**v1.2.0 — Dynamic Common Hit Engine**\n\n" +
-                        "**v1.0.0**\n• Initial Blox Fruits release by riely_doodle"
-                    )
-                    .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
-                return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
-            }
             if (interaction.commandName === "credits") {
                 const embed = new EmbedBuilder()
                     .setColor(INK).setTitle("🏆 Void Hub Credits")
@@ -1131,14 +1464,14 @@ client.on("interactionCreate", async (interaction) => {
                     .setDescription(
                         "**Core Commands**\n" +
                         "`/script` · `/key` · `/buy` · `/payment` · `/status`\n" +
-                        "`/features` · `/hitfix` · `/security` · `/changelog`\n" +
+                        "`/features` · `/hitfix` · `/security` · `/updatelog`\n" +
                         "`/credits` · `/website` · `/help` · `/ping`\n\n" +
                         "**Account & Purchases**\n" +
                         "`/profile` · `/history` · `/trial` · `/redeem` · `/vouch`\n\n" +
                         "**Support & Community**\n" +
                         "`/ticket` · `/close` · `/suggest` · `/faq` · `/stats` · `/online`\n\n" +
                         "**Admin Only**\n" +
-                        "`/gencode` · `/announce` · `/config`\n\n" +
+                        "`/gencode` · `/announce` · `/config` · `/postupdate`\n\n" +
                         "💬 **Just ask \"where key?\" in chat** — the bot auto-replies with key steps."
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
@@ -1421,6 +1754,7 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "Developer", value: FOUNDER, inline: true },
                         { name: "Server Manager", value: MANAGER, inline: true },
                         { name: "Status Channel", value: fmt(STATUS_CHANNEL_ID), inline: true },
+                        { name: "Update Log Channel", value: fmt(UPDATE_LOG_CHANNEL_ID), inline: true },
                         { name: "Payment Channel", value: fmt(PAYMENT_CHANNEL_ID), inline: true },
                         { name: "Admin Role", value: ADMIN_ROLE_ID ? fmt(ADMIN_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Ticket Category", value: fmt(TICKET_CATEGORY_ID), inline: true },
@@ -1432,6 +1766,7 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "Trial Role", value: TRIAL_ROLE_ID ? fmt(TRIAL_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Developer Tracking", value: ONLINE_TRACKER.developer.id ? `ID: \`${ONLINE_TRACKER.developer.id}\`` : `Username: \`${ONLINE_TRACKER.developer.username}\``, inline: true },
                         { name: "Manager Tracking", value: ONLINE_TRACKER.manager.id ? `ID: \`${ONLINE_TRACKER.manager.id}\`` : `Username: \`${ONLINE_TRACKER.manager.username}\``, inline: true },
+                        { name: "Components V2", value: V2 ? "✅ Enabled" : "⚠️ Fallback embeds", inline: true },
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Config` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
@@ -1609,7 +1944,6 @@ process.on("unhandledRejection", (err) => {
 
 process.on("uncaughtException", (err) => {
     console.error("[Void Hub] Uncaught exception:", errMsg(err), err?.stack || "");
-    // Do not exit — keep the bot running for other guilds/users
 });
 
 // ─────────────────────────────────────────────────────────────

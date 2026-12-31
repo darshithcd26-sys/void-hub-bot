@@ -491,6 +491,13 @@ async function postTuktukScan(data = {}, opts = {}) {
     const now = Date.now();
     const DEDUPE_MS = opts.dedupeMs ?? 10 * 60 * 1000; // 10 min default
 
+    // Always prune stale dedupe entries (even on forced scans)
+    if (recentScans.size > 500) {
+        for (const [k, t] of recentScans) {
+            if (now - t > DEDUPE_MS * 2) recentScans.delete(k);
+        }
+    }
+
     if (!opts.force && dedupeKey.replace(/:/g, "").length > 0) {
         const last = recentScans.get(dedupeKey) || 0;
         if (now - last < DEDUPE_MS) {
@@ -498,12 +505,6 @@ async function postTuktukScan(data = {}, opts = {}) {
             return { skipped: true, reason: "duplicate" };
         }
         recentScans.set(dedupeKey, now);
-        // cleanup old entries
-        if (recentScans.size > 500) {
-            for (const [k, t] of recentScans) {
-                if (now - t > DEDUPE_MS * 2) recentScans.delete(k);
-            }
-        }
     }
 
     const targetId = opts.channelId || data.channelId || SCAN_CHANNEL_ID;
@@ -2127,11 +2128,20 @@ try {
         if (req.method === "POST" && (url === "/tuktuk" || url === "/api/scan" || url === "/webhook/event" || url === "/event")) {
             try {
                 const body = await readJsonBody(req);
-                if (SCAN_SECRET && body.secret && body.secret !== SCAN_SECRET) {
+
+                // FIX: Secret is now REQUIRED when SCAN_SECRET is set — previously a
+                // missing body.secret bypassed auth entirely. Accepts header OR body.
+                const suppliedSecret =
+                    req.headers["x-scan-secret"] ||
+                    (req.headers["authorization"] || "").replace(/^Bearer\s+/i, "") ||
+                    (body && body.secret);
+
+                if (SCAN_SECRET && suppliedSecret !== SCAN_SECRET) {
                     res.writeHead(401, { "Content-Type": "application/json" });
                     res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
                     return;
                 }
+
                 const result = await postTuktukScan(body, {
                     channelId: body.channelId || SCAN_CHANNEL_ID,
                     force: !!body.force,
@@ -2178,6 +2188,18 @@ process.on("unhandledRejection", (err) => {
 process.on("uncaughtException", (err) => {
     console.error("[Void Hub] Uncaught exception:", errMsg(err), err?.stack || "");
 });
+
+// ─────────────────────────────────────────────────────────────
+//  ENV VALIDATION (fail fast with a helpful message)
+// ─────────────────────────────────────────────────────────────
+if (!TOKEN) {
+    console.error("[Void Hub] ❌ TOKEN is missing. Add TOKEN=your_bot_token to .env");
+    process.exit(1);
+}
+if (!CLIENT_ID) {
+    console.error("[Void Hub] ❌ CLIENT_ID is missing. Add CLIENT_ID=your_application_id to .env");
+    process.exit(1);
+}
 
 // ─────────────────────────────────────────────────────────────
 //  LOGIN

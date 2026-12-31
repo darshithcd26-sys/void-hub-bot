@@ -1,13 +1,15 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v2.2.0
+// index.js — Void Hub Discord Bot · Beyond the Limits · v2.2.1
 // Includes:
 //   • Animated Update Log card (@reily_doodles, new banner/icon)
 //   • Real-time TukTuk / Prehistoric Island Scanner embeds → channel 1587514156175851561
 //   • HTTP webhook (/tuktuk, /api/scan) + optional SCANNER_API_URL poller
 //   • Per-user Panda Auth key links (?hwid=<discord_id>) — stable per Discord account
-//   • /key sends key guide + plan validity duration + half-encrypted key ref to DMs
+//   • /key & chat triggers ("where key", "kry", "/key") send key guide to DMs
 //   • /validate & "validate my key" chat trigger — check key validity in Discord
+//   • Per-guild Disboard 2-hour bump reminder (persisted, restored on restart)
 //   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
 //     suggestions, presence alerts, anti-scam, atomic DB, verbose command registration.
+
 require("dotenv").config();
 const http = require("http");
 const fs = require("fs");
@@ -31,6 +33,16 @@ const {
     ChannelType,
     PermissionFlagsBits,
 } = require("discord.js");
+
+// ─────────────────────────────────────────────────────────────
+//  GLOBAL PROCESS EXCEPTION HANDLERS
+// ─────────────────────────────────────────────────────────────
+process.on("unhandledRejection", (reason) => {
+    console.error("[Void Hub] Unhandled Rejection:", errMsg(reason));
+});
+process.on("uncaughtException", (err) => {
+    console.error("[Void Hub] Uncaught Exception:", errMsg(err));
+});
 
 // ─────────────────────────────────────────────────────────────
 //  OPTIONAL: Components V2 builders (discord.js v14.19+)
@@ -72,6 +84,14 @@ const SCAN_CHANNEL_ID = process.env.SCAN_CHANNEL_ID || "1587514156175851561";
 const SCAN_SECRET = process.env.SCAN_SECRET || "voidhub";
 const SCANNER_API_URL = process.env.SCANNER_API_URL || null;
 const UPDATE_LOG_CHANNEL_ID = process.env.UPDATE_LOG_CHANNEL_ID || null;
+const HTTP_PORT = Number(process.env.PORT || 3000);
+
+// ── Disboard Bump Reminder ──
+const DISBOARD_BOT_ID = "302050872383242240";
+const BUMP_REMINDER_CHANNEL_ID = process.env.BUMP_REMINDER_CHANNEL_ID || null;
+const BUMP_ROLE_ID = process.env.BUMP_ROLE_ID || null;
+const BUMP_COOLDOWN_MS = 2 * 60 * 60 * 1000; // 2 hours
+const BUMP_GRACE_MS = 5 * 1000; // small safety buffer
 
 // ── Update Log visuals ──
 const UPDATE_BANNER_URL = process.env.UPDATE_BANNER_URL
@@ -92,7 +112,7 @@ const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
 const SCAN_ORANGE = 0xF97316;
 
-const VERSION = "v2.2.0";
+const VERSION = "v2.2.1";
 const FOUNDER = "riely_doodle";
 const MANAGER = "xravan7180";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
@@ -103,7 +123,7 @@ const PANDA_FALLBACK_URL = "https://ads.pandauth.com/getkey/voidhubofficiallimit
 
 // ── Per-user Panda Auth key links ──
 const PANDA_SERVICE_ID = "voidhubofficiallimited";
-const PANDA_KEY_BASE   = "https://ads.pandauth.com/getkey";
+const PANDA_KEY_BASE = "https://ads.pandauth.com/getkey";
 
 function getUserKeyUrl(discordId) {
     if (!discordId) return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}`;
@@ -159,8 +179,9 @@ const LATEST_UPDATE = {
                 "Webhook Fruit Notify (stable)",
                 "Api Browser (stable)",
                 "Per-user Panda Auth key links",
-                "/key sends plan validity (days/hours) + half-encrypted key to DMs",
+                "/key & chat triggers send plan validity + half-encrypted key to DMs",
                 "/validate & 'validate my key' chat check",
+                "Per-guild Disboard 2-hour bump reminders",
             ],
         },
     ],
@@ -221,7 +242,7 @@ const PLANS = {
 };
 
 const SCRIPTS = [
-    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.2.0" },
+    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.2.1" },
 ];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
@@ -257,74 +278,153 @@ function matchTrackedUser(user) {
 // ─────────────────────────────────────────────────────────────
 function errMsg(e) {
     if (!e) return "Unknown error";
-    if (e.code === 10008) return "Message not found (may have been deleted)";
-    if (e.code === 10003) return "Channel not found";
-    if (e.code === 10007) return "Member not found";
-    if (e.code === 50007) return "Cannot send messages to this user (DMs closed)";
-    if (e.code === 50013) return "Missing permissions";
-    if (e.code === 50001) return "Missing access";
-    if (e.code === 50035) return "Invalid form body";
-    if (e.code === 429) return "Rate limited — try again shortly";
+    const code = e.code ?? e.status ?? e.httpStatus;
+    if (code === 10008) return "Message not found (may have been deleted)";
+    if (code === 10003) return "Channel not found";
+    if (code === 10004) return "Unknown guild";
+    if (code === 10007) return "Member not found";
+    if (code === 10011) return "Unknown user";
+    if (code === 10062) return "Unknown interaction (expired)";
+    if (code === 40060) return "Interaction already acknowledged";
+    if (code === 50001) return "Missing access";
+    if (code === 50006) return "Cannot send an empty message";
+    if (code === 50007) return "Cannot send messages to this user (DMs closed)";
+    if (code === 50013) return "Missing permissions";
+    if (code === 50027) return "Invalid webhook token";
+    if (code === 50035) return "Invalid form body";
+    if (code === 429) return "Rate limited — try again shortly";
     if (e.name === "AbortError") return "Request timed out";
+    if (e.name === "FetchError") return "Network fetch failed";
     return e.message || String(e);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function safeReply(interaction, payload) {
+    if (!interaction) return null;
     try {
         if (interaction.replied || interaction.deferred) return await interaction.followUp(payload);
         return await interaction.reply(payload);
     } catch (e) {
         console.error("[Void Hub] safeReply failed:", errMsg(e));
+        return null;
+    }
+}
+
+async function safeDefer(interaction, options = { ephemeral: true }) {
+    if (!interaction) return false;
+    try {
+        if (!interaction.deferred && !interaction.replied) {
+            await interaction.deferReply(options);
+        }
+        return true;
+    } catch (e) {
+        console.error("[Void Hub] safeDefer failed:", errMsg(e));
+        return false;
+    }
+}
+
+async function safeUpdate(interaction, payload) {
+    if (!interaction) return null;
+    try {
+        if (typeof interaction.update === "function") return await interaction.update(payload);
+        return await safeReply(interaction, payload);
+    } catch (e) {
+        console.error("[Void Hub] safeUpdate failed:", errMsg(e));
+        return null;
     }
 }
 
 async function safeSend(channel, payload) {
-    if (!channel || !channel.isTextBased?.()) return null;
-    try { return await channel.send(payload); }
-    catch (e) { console.error("[Void Hub] safeSend failed:", errMsg(e)); return null; }
+    if (!channel || typeof channel.isTextBased !== "function" || !channel.isTextBased()) return null;
+    try {
+        return await channel.send(payload);
+    } catch (e) {
+        console.error("[Void Hub] safeSend failed:", errMsg(e));
+        return null;
+    }
 }
 
 async function safeEdit(target, payload) {
-    try { return await target.edit(payload); }
-    catch (e) { console.error("[Void Hub] safeEdit failed:", errMsg(e)); return null; }
+    if (!target || typeof target.edit !== "function") return null;
+    try {
+        return await target.edit(payload);
+    } catch (e) {
+        console.error("[Void Hub] safeEdit failed:", errMsg(e));
+        return null;
+    }
 }
 
 async function safeDelete(target) {
-    try { return await target.delete(); }
-    catch (e) { console.error("[Void Hub] safeDelete failed:", errMsg(e)); }
+    if (!target || typeof target.delete !== "function") return null;
+    try {
+        return await target.delete();
+    } catch (e) {
+        console.error("[Void Hub] safeDelete failed:", errMsg(e));
+        return null;
+    }
 }
 
 async function safeRoleAdd(member, roleId) {
-    if (!roleId || !member) return false;
-    try { await member.roles.add(roleId); return true; }
-    catch (e) { console.error("[Void Hub] safeRoleAdd failed:", errMsg(e)); return false; }
+    if (!roleId || !member || !member.roles) return false;
+    try {
+        await member.roles.add(roleId);
+        return true;
+    } catch (e) {
+        console.error("[Void Hub] safeRoleAdd failed:", errMsg(e));
+        return false;
+    }
 }
 
 async function safeRoleRemove(member, roleId) {
-    if (!roleId || !member) return false;
-    try { await member.roles.remove(roleId); return true; }
-    catch (e) { console.error("[Void Hub] safeRoleRemove failed:", errMsg(e)); return false; }
+    if (!roleId || !member || !member.roles) return false;
+    try {
+        await member.roles.remove(roleId);
+        return true;
+    } catch (e) {
+        console.error("[Void Hub] safeRoleRemove failed:", errMsg(e));
+        return false;
+    }
 }
 
 async function safeFetchChannel(guild, id) {
     if (!guild || !id) return null;
-    try { return guild.channels.cache.get(id) || await guild.channels.fetch(id); }
-    catch { return null; }
+    try {
+        return guild.channels.cache.get(id) || await guild.channels.fetch(id);
+    } catch {
+        return null;
+    }
 }
 
 async function safeFetchMember(guild, id) {
     if (!guild || !id) return null;
-    try { return guild.members.cache.get(id) || await guild.members.fetch(id); }
-    catch { return null; }
+    try {
+        return guild.members.cache.get(id) || await guild.members.fetch(id);
+    } catch {
+        return null;
+    }
+}
+
+async function safeDM(user, payload) {
+    if (!user || typeof user.send !== "function") return { ok: false, error: "no_user" };
+    try {
+        await user.send(payload);
+        return { ok: true };
+    } catch (e) {
+        const msg = errMsg(e);
+        console.warn("[Void Hub] safeDM failed:", msg);
+        return { ok: false, error: msg };
+    }
 }
 
 async function fetchWithTimeout(url, opts = {}, ms = 5000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ms);
-    try { return await fetch(url, { ...opts, signal: controller.signal }); }
-    finally { clearTimeout(timer); }
+    try {
+        return await fetch(url, { ...opts, signal: controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -339,6 +439,8 @@ const DEFAULT_DATA = {
     users: {},
     redeemCodes: {},
     suggestions: {},
+    bumpReminders: {}, // { [guildId]: { channelId, readyAt } }
+    bumpConfig: {},    // { [guildId]: { channelId } }
     stats: {
         commands: {},
         paymentsSubmitted: 0,
@@ -349,6 +451,7 @@ const DEFAULT_DATA = {
         trialClaims: 0,
         redeemsUsed: 0,
         scansPosted: 0,
+        bumpsDetected: 0,
     },
     nextIds: { suggestion: 1 },
 };
@@ -358,8 +461,11 @@ let saveTimer = null;
 
 function loadDB() {
     if (db) return db;
-    try { fs.mkdirSync(DATA_DIR, { recursive: true }); }
-    catch (e) { console.error("[Void Hub] mkdir failed:", errMsg(e)); }
+    try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+    } catch (e) {
+        console.error("[Void Hub] mkdir failed:", errMsg(e));
+    }
 
     if (fs.existsSync(DATA_FILE)) {
         try {
@@ -388,10 +494,13 @@ function loadDB() {
     db.users = db.users || {};
     db.redeemCodes = db.redeemCodes || {};
     db.suggestions = db.suggestions || {};
+    db.bumpReminders = db.bumpReminders || {};
+    db.bumpConfig = db.bumpConfig || {};
     return db;
 }
 
 function saveDBNow() {
+    if (!db) return;
     try {
         fs.mkdirSync(DATA_DIR, { recursive: true });
         fs.writeFileSync(TMP_FILE, JSON.stringify(db, null, 2));
@@ -415,6 +524,8 @@ function getUser(userId) {
         };
         saveDB();
     }
+    if (!Array.isArray(d.users[userId].payments)) d.users[userId].payments = [];
+    if (!Array.isArray(d.users[userId].vouches)) d.users[userId].vouches = [];
     return d.users[userId];
 }
 
@@ -516,6 +627,89 @@ async function logAction(guild, title, description, color = EMBER) {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  DISBOARD BUMP REMINDER (per-guild, 2h)
+// ─────────────────────────────────────────────────────────────
+const bumpTimers = new Map();
+
+function clearBumpTimer(guildId) {
+    const t = bumpTimers.get(guildId);
+    if (t) {
+        clearTimeout(t);
+        bumpTimers.delete(guildId);
+    }
+}
+
+function isDisboardBumpMessage(message) {
+    if (!message || message.author?.id !== DISBOARD_BOT_ID) return false;
+    const txt =
+        (message.content || "") + " " +
+        (message.embeds?.[0]?.title || "") + " " +
+        (message.embeds?.[0]?.description || "");
+    return /bump\s*(done|success|successful)|bumped\s+successfully|server\s+bumped/i.test(txt);
+}
+
+function scheduleBumpReminder(guildId, channelId, readyAt) {
+    clearBumpTimer(guildId);
+    const delay = Math.max(0, readyAt - Date.now()) + BUMP_GRACE_MS;
+
+    const timer = setTimeout(async () => {
+        try {
+            const guild = client.guilds.cache.get(guildId);
+            if (!guild) return;
+
+            const d = loadDB();
+            const configured = d.bumpConfig?.[guildId]?.channelId;
+            const targetId = configured || channelId || BUMP_REMINDER_CHANNEL_ID;
+            const ch = targetId ? await safeFetchChannel(guild, targetId) : null;
+
+            if (ch?.isTextBased?.()) {
+                const ping = BUMP_ROLE_ID ? `<@&${BUMP_ROLE_ID}> ` : "";
+                await safeSend(ch, {
+                    content: `${ping}⏰ **Bump time!** Run \`/bump\` to bump this server.`,
+                    allowedMentions: { roles: BUMP_ROLE_ID ? [BUMP_ROLE_ID] : [] },
+                });
+            }
+
+            const latest = loadDB();
+            if (latest.bumpReminders?.[guildId]) {
+                delete latest.bumpReminders[guildId];
+                saveDB();
+            }
+        } catch (e) {
+            console.error("[Void Hub] bump reminder failed:", errMsg(e));
+        } finally {
+            bumpTimers.delete(guildId);
+        }
+    }, delay);
+
+    bumpTimers.set(guildId, timer);
+}
+
+function restoreBumpTimers() {
+    const d = loadDB();
+    const reminders = d.bumpReminders || {};
+    let restored = 0;
+    for (const [guildId, info] of Object.entries(reminders)) {
+        if (!info?.readyAt) continue;
+        const readyAt = info.readyAt > Date.now() ? info.readyAt : Date.now() + 1000;
+        scheduleBumpReminder(guildId, info.channelId, readyAt);
+        restored++;
+    }
+    console.log(`[Void Hub] restored ${restored} bump reminder(s)`);
+}
+
+function recordBump(guildId, channelId) {
+    const readyAt = Date.now() + BUMP_COOLDOWN_MS;
+    const d = loadDB();
+    d.bumpReminders = d.bumpReminders || {};
+    d.bumpReminders[guildId] = { channelId, readyAt };
+    saveDB();
+    scheduleBumpReminder(guildId, channelId, readyAt);
+    bumpStat("bumpsDetected");
+    console.log(`[Void Hub] bump detected · guild=${guildId} · next=${new Date(readyAt).toISOString()}`);
+}
+
+// ─────────────────────────────────────────────────────────────
 //  REAL-TIME TUKTUK / EVENT SCANNER EMBED
 // ─────────────────────────────────────────────────────────────
 const recentScans = new Map();
@@ -537,7 +731,7 @@ function buildTuktukEmbed(data = {}) {
     const tuktukCode = data.tuktukCode || data.code || data.arkxiCode || "no-code";
     const joinScript = data.joinScript || buildJoinScript(placeId, jobId);
 
-    const embed = new EmbedBuilder()
+    return new EmbedBuilder()
         .setColor(SCAN_ORANGE)
         .setTitle(`${emoji} ${title}`)
         .setDescription(
@@ -556,8 +750,6 @@ function buildTuktukEmbed(data = {}) {
         )
         .setFooter({ text: `Void Hub · TukTuk Scanner • Key: ${eventKey}` })
         .setTimestamp();
-
-    return embed;
 }
 
 async function postTuktukScan(data = {}, opts = {}) {
@@ -631,6 +823,79 @@ function startScannerPoller() {
 }
 
 // ─────────────────────────────────────────────────────────────
+//  HTTP WEBHOOK SERVER (/tuktuk, /api/scan, /health)
+// ─────────────────────────────────────────────────────────────
+let httpServer = null;
+
+function startHttpServer() {
+    if (httpServer) return;
+    httpServer = http.createServer((req, res) => {
+        const sendJson = (status, obj) => {
+            try {
+                res.writeHead(status, { "Content-Type": "application/json" });
+                res.end(JSON.stringify(obj));
+            } catch (e) {
+                console.error("[Void Hub] HTTP respond failed:", errMsg(e));
+            }
+        };
+
+        try {
+            const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+            const pathname = urlObj.pathname;
+
+            if (req.method === "GET" && pathname === "/health") {
+                return sendJson(200, { ok: true, version: VERSION, uptime: process.uptime() });
+            }
+
+            if (req.method === "POST" && (pathname === "/tuktuk" || pathname === "/api/scan")) {
+                const headerSecret = req.headers["x-scan-secret"];
+                const querySecret = urlObj.searchParams.get("secret");
+                if (headerSecret !== SCAN_SECRET && querySecret !== SCAN_SECRET) {
+                    return sendJson(401, { ok: false, error: "unauthorized" });
+                }
+
+                let body = "";
+                req.on("data", (chunk) => {
+                    body += chunk;
+                    if (body.length > 1_000_000) req.destroy();
+                });
+                req.on("error", (err) => {
+                    console.error("[Void Hub] HTTP req error:", errMsg(err));
+                    sendJson(400, { ok: false, error: "request_error" });
+                });
+                req.on("end", async () => {
+                    try {
+                        const data = body ? JSON.parse(body) : {};
+                        if (data.secret && data.secret !== SCAN_SECRET) {
+                            return sendJson(401, { ok: false, error: "unauthorized" });
+                        }
+                        const result = await postTuktukScan(data, { force: !!data.force });
+                        return sendJson(result.ok ? 200 : 400, result);
+                    } catch (e) {
+                        console.error("[Void Hub] HTTP scan parse failed:", errMsg(e));
+                        return sendJson(400, { ok: false, error: errMsg(e) });
+                    }
+                });
+                return;
+            }
+
+            sendJson(404, { ok: false, error: "not_found" });
+        } catch (e) {
+            console.error("[Void Hub] HTTP server error:", errMsg(e));
+            sendJson(500, { ok: false, error: "internal_error" });
+        }
+    });
+
+    httpServer.on("error", (e) => {
+        console.error("[Void Hub] HTTP server listen error:", errMsg(e));
+    });
+
+    httpServer.listen(HTTP_PORT, () => {
+        console.log(`[Void Hub] HTTP webhook listening on port ${HTTP_PORT}`);
+    });
+}
+
+// ─────────────────────────────────────────────────────────────
 //  ONLINE STATUS NOTIFIER
 // ─────────────────────────────────────────────────────────────
 async function notifyOnlineStatus(guild, message) {
@@ -645,12 +910,8 @@ async function notifyOnlineStatus(guild, message) {
             if (ch) break;
         }
     }
-    if (!ch) {
-        console.error(`[Void Hub] ❌ Status channel ${STATUS_CHANNEL_ID} not found.`);
-        return;
-    }
-    if (!ch.isTextBased()) {
-        console.error(`[Void Hub] ❌ Channel ${STATUS_CHANNEL_ID} is not text-based.`);
+    if (!ch || !ch.isTextBased()) {
+        console.error(`[Void Hub] ❌ Status channel ${STATUS_CHANNEL_ID} not found or not text-based.`);
         return;
     }
 
@@ -662,9 +923,7 @@ async function notifyOnlineStatus(guild, message) {
         .setTimestamp();
 
     const sent = await safeSend(ch, { embeds: [embed] });
-    if (!sent) {
-        console.error(`[Void Hub] ❌ Could not send to channel ${STATUS_CHANNEL_ID}.`);
-    }
+    if (!sent) console.error(`[Void Hub] ❌ Could not send to channel ${STATUS_CHANNEL_ID}.`);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -713,6 +972,8 @@ const commands = [
     new SlashCommandBuilder().setName("updatelog").setDescription("View the latest Void Hub update log (animated card)"),
     new SlashCommandBuilder().setName("postupdate").setDescription("(Admin) Post the latest animated update log")
         .addChannelOption((o) => o.setName("channel").setDescription("Channel to post in (optional)").setRequired(false)),
+    new SlashCommandBuilder().setName("bumpreminder").setDescription("(Admin) Set the channel where Disboard bump reminders are sent")
+        .addChannelOption((o) => o.setName("channel").setDescription("Channel for bump reminders").setRequired(true)),
     new SlashCommandBuilder().setName("tuktuk").setDescription("(Admin) Post a live TukTuk/Prehistoric scanner embed")
         .addStringOption((o) => o.setName("job_id").setDescription("Roblox JobId").setRequired(true))
         .addStringOption((o) => o.setName("place_id").setDescription("Roblox PlaceId").setRequired(false))
@@ -772,6 +1033,12 @@ const client = new Client({
     ],
 });
 
+client.on("error", (e) => console.error("[Void Hub] Client error:", errMsg(e)));
+client.on("warn", (w) => console.warn("[Void Hub] Client warn:", w));
+client.on("shardError", (e) => console.error("[Void Hub] Shard error:", errMsg(e)));
+client.on("shardDisconnect", (e, id) => console.warn(`[Void Hub] Shard ${id} disconnected:`, errMsg(e)));
+client.on("shardReconnecting", (id) => console.log(`[Void Hub] Shard ${id} reconnecting...`));
+
 const cooldowns = new Map();
 const COOLDOWN_MS = 3000;
 const autoReplyCooldowns = new Map();
@@ -789,16 +1056,18 @@ function isAskingForKey(rawContent) {
     if (!rawContent || typeof rawContent !== "string") return false;
     const text = rawContent.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
     if (!text || text.length > 120) return false;
-    if (!/\b(key|keys|kye|keey)\b/.test(text)) return false;
+    if (!/\b(key|keys|kry|ky|kye|keey)\b/.test(text)) return false;
     const intentPatterns = [
         /\b(where|wher|were|ware|whr)\b/,
         /\b(how|hw|hwo)\b/,
         /\b(get|gt|grab|obtain|find|fnd|receive|claim)\b/,
         /\b(need|want|pls|plz|please|help|link|url|site|website)\b/,
         /\b(expired|invalid|not working|doesnt work|broken)\b/,
+        /\b(is|the)\b/,
     ];
-    const isShortDirectAsk = /^(get\s*)?(the\s*)?(key|keys|kye)$/.test(text);
-    return isShortDirectAsk || intentPatterns.some((r) => r.test(text));
+    const isShortDirectAsk = /^(get\s*)?(the\s*)?(key|keys|kry)$/.test(text);
+    const isSlashKeyTyped = rawContent.trim().toLowerCase() === "/key";
+    return isSlashKeyTyped || isShortDirectAsk || intentPatterns.some((r) => r.test(text));
 }
 
 function isAskingToValidateKey(rawContent) {
@@ -940,6 +1209,13 @@ function buildPaymentEmbed(payment) {
         .setTimestamp(new Date(payment.submittedAt));
 }
 
+function paymentReviewButtons(paymentId) {
+    return new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`pay_action:approve:${paymentId}`).setLabel("Approve").setEmoji("✅").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`pay_action:reject:${paymentId}`).setLabel("Reject").setEmoji("❌").setStyle(ButtonStyle.Danger),
+    );
+}
+
 function buildSuggestionEmbed(s) {
     return new EmbedBuilder()
         .setColor(s.status === "open" ? LIME : s.status === "approved" ? KNOX : EMBER)
@@ -1032,7 +1308,7 @@ function buildValidationEmbed(userId, providedKey) {
         ? `🟢 **VALID — ${v.plan.emoji} ${v.plan.name} Plan active**`
         : `🔴 **INVALID / NO ACTIVE PAID PLAN**`;
 
-    const embed = new EmbedBuilder()
+    return new EmbedBuilder()
         .setColor(v.active ? KNOX : EMBER)
         .setTitle("🛡️ Void Hub · Key Validity Check")
         .setDescription(statusLine)
@@ -1072,8 +1348,6 @@ function buildValidationEmbed(userId, providedKey) {
         )
         .setFooter({ text: `Void Hub ${VERSION} · Validated at ${new Date(now).toISOString()}` })
         .setTimestamp();
-
-    return embed;
 }
 
 function buildScriptEmbed(entry) {
@@ -1375,7 +1649,9 @@ client.once("clientReady", async () => {
 
     try {
         client.user.setActivity(`Blox Fruits · Void Hub ${VERSION} · Scanner Live`, { type: ActivityType.Watching });
-    } catch (e) { console.error("[Void Hub] setActivity failed:", errMsg(e)); }
+    } catch (e) {
+        console.error("[Void Hub] setActivity failed:", errMsg(e));
+    }
 
     await registerCommands();
 
@@ -1389,10 +1665,20 @@ client.once("clientReady", async () => {
 
     await refreshHealth();
 
-    try { setInterval(() => refreshHealth().catch(() => {}), 5 * 60 * 1000); }
-    catch (e) { console.error("[Void Hub] health interval failed:", errMsg(e)); }
+    try {
+        setInterval(() => refreshHealth().catch(() => {}), 5 * 60 * 1000);
+    } catch (e) {
+        console.error("[Void Hub] health interval failed:", errMsg(e));
+    }
 
-    try { loadDB(); } catch (e) { console.error("[Void Hub] DB init failed:", errMsg(e)); }
+    try {
+        loadDB();
+        restoreBumpTimers();
+    } catch (e) {
+        console.error("[Void Hub] DB/bump init failed:", errMsg(e));
+    }
+
+    startHttpServer();
 
     await sendStartupHeartbeat();
     await checkTrackedPresencesOnStartup();
@@ -1407,7 +1693,9 @@ client.once("clientReady", async () => {
                 let changed = false;
                 for (const u of Object.values(d.users)) {
                     if (u.plan && u.planExpiresAt && u.planExpiresAt < now) {
-                        u.plan = null; u.planExpiresAt = null; u.hwidSlots = 0;
+                        u.plan = null;
+                        u.planExpiresAt = null;
+                        u.hwidSlots = 0;
                         changed = true;
                         for (const guild of client.guilds.cache.values()) {
                             const member = await safeFetchMember(guild, u.id);
@@ -1420,7 +1708,9 @@ client.once("clientReady", async () => {
                 console.error("[Void Hub] expire sweep failed:", errMsg(e));
             }
         }, 60 * 60 * 1000);
-    } catch (e) { console.error("[Void Hub] expire interval failed:", errMsg(e)); }
+    } catch (e) {
+        console.error("[Void Hub] expire interval failed:", errMsg(e));
+    }
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -1450,12 +1740,21 @@ client.on("presenceUpdate", async (oldPresence, newPresence) => {
 });
 
 // ─────────────────────────────────────────────────────────────
-//  MESSAGE CREATE — Auto-Support + Anti-Scam + "validate my key"
+//  MESSAGE CREATE — Bump + Auto-Support (DM) + Anti-Scam
 // ─────────────────────────────────────────────────────────────
 client.on("messageCreate", async (message) => {
     try {
-        if (!message || message.author?.bot || !message.guild) return;
+        if (!message || !message.guild) return;
 
+        // ── Disboard bump detection (must run before bot filter) ──
+        if (isDisboardBumpMessage(message)) {
+            recordBump(message.guild.id, message.channel.id);
+            return;
+        }
+
+        if (message.author?.bot) return;
+
+        // Anti-scam check
         if (!isAdmin(message.member) && !message.channel.name?.startsWith("ticket-")) {
             if (SCAM_PATTERNS.some((re) => re.test(message.content))) {
                 if (LOG_CHANNEL_ID) {
@@ -1488,24 +1787,22 @@ client.on("messageCreate", async (message) => {
             const embed = buildValidationEmbed(message.author.id, null);
             const components = [keyLinkButtons(message.author.id)];
 
-            try {
-                await message.author.send({ embeds: [embed], components });
+            const dm = await safeDM(message.author, { embeds: [embed], components });
+            if (dm.ok) {
                 await message.reply({
                     content: `📩 <@${message.author.id}> I've sent your key validity & remaining days/hours to your **DMs**!`,
                     allowedMentions: { repliedUser: false },
                 }).catch(() => {});
-            } catch (dmErr) {
-                // Fallback if DMs closed
+            } else {
                 await message.reply({
-                    content: `⚠️ I couldn't DM you (DMs may be closed). Here's your key validity:`,
-                    embeds: [embed],
-                    components,
+                    content: `⚠️ I couldn't DM you (DMs may be closed). Please enable Direct Messages and try again, or run \`/validate\`.`,
                     allowedMentions: { repliedUser: true },
                 }).catch(() => {});
             }
             return;
         }
 
+        // ── "where key" / "kry" / "/key" trigger → DM only ──
         if (!isAskingForKey(message.content)) return;
         const now = Date.now();
         const lastUsed = autoReplyCooldowns.get(message.author.id) || 0;
@@ -1513,35 +1810,22 @@ client.on("messageCreate", async (message) => {
         autoReplyCooldowns.set(message.author.id, now);
         bumpStat("autoRepliesSent");
 
-        const personalUrl = getUserKeyUrl(message.author.id);
-        const crypt = getUserKeyCrypto(message.author.id);
-        const v = getUserValidity(message.author.id);
+        const entry = SCRIPTS[0];
+        const dmEmbed = buildKeyDMEmbed(entry, message.author.id);
+        const components = [keyLinkButtons(message.author.id)];
 
-        const keyEmbed = new EmbedBuilder()
-            .setColor(EMBER).setTitle("🔑 How to Get Your Void Hub Key")
-            .setDescription(
-                "**Super simple — 4 steps!**\n\n" +
-                `**[→ Click here for your personal key link](${personalUrl})**\n` +
-                `\`${personalUrl}\`\n` +
-                "This link is tied to **your Discord account**.\n\n" +
-                "**1.** Copy the script from `/script` and run it in your executor.\n" +
-                "**2.** A **Panda Auth** page opens in your browser — click **Get Key**.\n" +
-                "**3.** Complete the quick verification, then copy the key shown.\n" +
-                "**4.** Paste the key back into the script. Done ✅\n\n" +
-                `⏳ **Plan validity:** ${v.active ? `\`${v.remainingText}\` remaining` : "No active paid plan"}\n` +
-                `🔐 **Key ref:** \`${crypt.maskedDisplay}\`\n` +
-                `🛡️ To validate, come to Discord and search **\`validate my key\`**.\n\n` +
-                `💳 **Want longer access?** Silver ₹10 (2 days) · Gold ₹30 (7 days) · Platinum ₹100 (3 weeks). Run \`/buy\`.`
-            )
-            .setFooter({ text: `VOID HUB HELPER • Auto-Support • ${VERSION}` });
-
-        try {
+        const dm = await safeDM(message.author, { embeds: [dmEmbed], components });
+        if (dm.ok) {
             await message.reply({
-                embeds: [keyEmbed],
-                components: [keyLinkButtons(message.author.id)],
+                content: `📩 <@${message.author.id}> I've sent your key guide & personal link to your **DMs**!`,
+                allowedMentions: { repliedUser: false },
+            }).catch(() => {});
+        } else {
+            await message.reply({
+                content: `⚠️ I couldn't DM you (your DMs may be closed). Please enable Direct Messages and try again, or run \`/key\`.`,
                 allowedMentions: { repliedUser: true },
-            });
-        } catch (e) { console.error("[Void Hub] auto-reply failed:", errMsg(e)); }
+            }).catch(() => {});
+        }
     } catch (e) {
         console.error("[Void Hub] messageCreate failed:", errMsg(e));
     }
@@ -1556,7 +1840,69 @@ client.on("interactionCreate", async (interaction) => {
         if (interaction.isButton() && interaction.customId.startsWith("pay_modal:")) {
             const plan = PLANS[interaction.customId.split(":")[1]];
             if (!plan) return safeReply(interaction, { content: "❌ Unknown plan.", ephemeral: true });
-            return interaction.showModal(buildPaymentModal(plan));
+            return interaction.showModal(buildPaymentModal(plan)).catch((e) => {
+                console.error("[Void Hub] showModal failed:", errMsg(e));
+            });
+        }
+
+        // ── Payment plan select menu → payment modal ──
+        if (interaction.isStringSelectMenu() && interaction.customId === "pick_payment_plan") {
+            const plan = PLANS[interaction.values?.[0]];
+            if (!plan) return safeReply(interaction, { content: "❌ Unknown plan.", ephemeral: true });
+            return interaction.showModal(buildPaymentModal(plan)).catch((e) => {
+                console.error("[Void Hub] showModal failed:", errMsg(e));
+            });
+        }
+
+        // ── Payment modal submission ──
+        if (interaction.isModalSubmit() && interaction.customId.startsWith("payment_modal:")) {
+            const planId = interaction.customId.split(":")[1];
+            const plan = PLANS[planId];
+            if (!plan) return safeReply(interaction, { content: "❌ Unknown plan.", ephemeral: true });
+
+            const utr = (interaction.fields.getTextInputValue("utr") || "").trim();
+            const roblox = (interaction.fields.getTextInputValue("roblox") || "").trim();
+            if (!utr) return safeReply(interaction, { content: "❌ UTR / Transaction ID is required.", ephemeral: true });
+
+            const u = getUser(interaction.user.id);
+            const paymentId = `PAY-${Date.now().toString(36).toUpperCase()}`;
+            const payment = {
+                id: paymentId,
+                planId,
+                utr,
+                roblox,
+                status: "pending",
+                submittedAt: Date.now(),
+                userId: interaction.user.id,
+                username: interaction.user.tag,
+            };
+            u.payments.push(payment);
+            bumpStat("paymentsSubmitted");
+            saveDB();
+
+            let payCh = null;
+            if (PAYMENT_CHANNEL_ID) {
+                for (const g of client.guilds.cache.values()) {
+                    payCh = await safeFetchChannel(g, PAYMENT_CHANNEL_ID);
+                    if (payCh) break;
+                }
+            }
+
+            const embed = buildPaymentEmbed(payment);
+            const row = paymentReviewButtons(paymentId);
+            if (payCh?.isTextBased?.()) {
+                await safeSend(payCh, { embeds: [embed], components: [row] });
+            } else {
+                console.warn(`[Void Hub] Payment channel ${PAYMENT_CHANNEL_ID} not found.`);
+            }
+
+            await logAction(interaction.guild, "🧾 Payment Submitted",
+                `**User:** <@${interaction.user.id}>\n**Plan:** ${plan.name} · ${plan.price}\n**UTR:** \`${utr}\`\n**Payment ID:** \`${paymentId}\``, plan.color);
+
+            return safeReply(interaction, {
+                content: `✅ Payment submitted! Payment ID: \`${paymentId}\`\nAn admin will verify your UTR shortly.`,
+                ephemeral: true,
+            });
         }
 
         // ── Update Log buttons ──
@@ -1573,7 +1919,7 @@ client.on("interactionCreate", async (interaction) => {
                             .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(500)
                             .setPlaceholder("Tell us what to improve or add...")
                     ));
-                return interaction.showModal(modal);
+                return interaction.showModal(modal).catch((e) => console.error("[Void Hub] showModal failed:", errMsg(e)));
             }
 
             if (action === "report") {
@@ -1585,7 +1931,7 @@ client.on("interactionCreate", async (interaction) => {
                             .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(500)
                             .setPlaceholder("What broke? Include steps to reproduce...")
                     ));
-                return interaction.showModal(modal);
+                return interaction.showModal(modal).catch((e) => console.error("[Void Hub] showModal failed:", errMsg(e)));
             }
 
             if (action === "script") {
@@ -1612,7 +1958,7 @@ client.on("interactionCreate", async (interaction) => {
             const d = loadDB();
             let payment = null, owner = null;
             for (const u of Object.values(d.users)) {
-                const p = u.payments.find((x) => x.id === paymentId);
+                const p = (u.payments || []).find((x) => x.id === paymentId);
                 if (p) { payment = p; owner = u; break; }
             }
             if (!payment) return safeReply(interaction, { content: "❌ Payment not found.", ephemeral: true });
@@ -1632,7 +1978,7 @@ client.on("interactionCreate", async (interaction) => {
                     const member = await safeFetchMember(interaction.guild, owner.id);
                     if (member) await safeRoleAdd(member, BUYER_ROLE_ID);
                 }
-                await interaction.update({ embeds: [buildPaymentEmbed(payment)], components: [] }).catch(() => {});
+                await safeUpdate(interaction, { embeds: [buildPaymentEmbed(payment)], components: [] });
                 await logAction(interaction.guild, "✅ Payment Approved",
                     `**User:** <@${owner.id}>\n**Plan:** ${plan.name} · ${plan.price}\n**Payment:** \`${payment.id}\`\n**Admin:** <@${interaction.user.id}>`, KNOX);
             } else if (action === "reject") {
@@ -1641,7 +1987,7 @@ client.on("interactionCreate", async (interaction) => {
                 payment.reviewedBy = interaction.user.id;
                 saveDB();
                 bumpStat("paymentsRejected");
-                await interaction.update({ embeds: [buildPaymentEmbed(payment)], components: [] }).catch(() => {});
+                await safeUpdate(interaction, { embeds: [buildPaymentEmbed(payment)], components: [] });
                 await logAction(interaction.guild, "❌ Payment Rejected",
                     `**User:** <@${owner.id}>\n**Payment:** \`${payment.id}\`\n**Admin:** <@${interaction.user.id}>`, EMBER);
             }
@@ -1658,7 +2004,7 @@ client.on("interactionCreate", async (interaction) => {
             if (!canClose) return safeReply(interaction, { content: "❌ You can't close this ticket.", ephemeral: true });
             await safeReply(interaction, { content: "🔒 Closing ticket in 5 seconds..." });
             await safeEdit(interaction.message, { components: [] }).catch(() => {});
-            setTimeout(() => safeDelete(ch), 5000);
+            setTimeout(() => safeDelete(ch).catch(() => {}), 5000);
             await logAction(interaction.guild, "🔒 Ticket Closed",
                 `**Channel:** #${ch.name}\n**Closed by:** <@${interaction.user.id}>`, INK);
             return;
@@ -1671,13 +2017,13 @@ client.on("interactionCreate", async (interaction) => {
             const s = d.suggestions[suggestionId];
             if (!s) return safeReply(interaction, { content: "❌ Suggestion not found.", ephemeral: true });
             const uid = interaction.user.id;
-            s.upvotes = s.upvotes.filter((id) => id !== uid);
-            s.downvotes = s.downvotes.filter((id) => id !== uid);
+            s.upvotes = (s.upvotes || []).filter((id) => id !== uid);
+            s.downvotes = (s.downvotes || []).filter((id) => id !== uid);
             if (dir === "up") s.upvotes.push(uid);
             else if (dir === "down") s.downvotes.push(uid);
             saveDB();
             const ch = await safeFetchChannel(interaction.guild, s.channelId);
-            if (ch) {
+            if (ch && s.messageId) {
                 try {
                     const msg = await ch.messages.fetch(s.messageId);
                     await msg.edit({ embeds: [buildSuggestionEmbed(s)], components: suggestionButtons(s) });
@@ -1740,6 +2086,23 @@ client.on("interactionCreate", async (interaction) => {
             }
             bumpCommandStat(interaction.commandName);
 
+            // ══════════ BUMP REMINDER CONFIG ══════════
+            if (interaction.commandName === "bumpreminder") {
+                if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
+                const ch = interaction.options.getChannel("channel");
+                if (!ch || !ch.isTextBased?.()) {
+                    return safeReply(interaction, { content: "❌ Please pick a text channel.", ephemeral: true });
+                }
+                const d = loadDB();
+                d.bumpConfig = d.bumpConfig || {};
+                d.bumpConfig[interaction.guild.id] = { channelId: ch.id };
+                saveDB();
+                return safeReply(interaction, {
+                    content: `✅ Bump reminders for this server will be sent to <#${ch.id}>.`,
+                    ephemeral: true,
+                });
+            }
+
             // ══════════ TUKTUK REAL-TIME SCAN COMMAND ══════════
             if (interaction.commandName === "tuktuk") {
                 if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
@@ -1755,7 +2118,7 @@ client.on("interactionCreate", async (interaction) => {
                     timeOfDay: interaction.options.getString("time_of_day") || "Night",
                     distance: interaction.options.getString("distance") || "0m",
                 };
-                await interaction.deferReply({ ephemeral: true }).catch(() => {});
+                await safeDefer(interaction, { ephemeral: true });
                 const result = await postTuktukScan(data, { channelId: SCAN_CHANNEL_ID, force: true });
                 if (result.ok) {
                     return interaction.editReply({ content: `✅ TukTuk scan posted in <#${SCAN_CHANNEL_ID}>.` }).catch(() => {});
@@ -1770,7 +2133,7 @@ client.on("interactionCreate", async (interaction) => {
 
             if (interaction.commandName === "postupdate") {
                 if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
-                await interaction.deferReply({ ephemeral: true }).catch(() => {});
+                await safeDefer(interaction, { ephemeral: true });
                 let targetCh = interaction.options.getChannel("channel");
                 if (!targetCh && UPDATE_LOG_CHANNEL_ID) {
                     targetCh = await safeFetchChannel(interaction.guild, UPDATE_LOG_CHANNEL_ID);
@@ -1784,9 +2147,8 @@ client.on("interactionCreate", async (interaction) => {
             }
 
             // ══════════ CORE COMMANDS ══════════
-            // /script — one-click, no dropdown
             if (interaction.commandName === "script") {
-                const entry = SCRIPTS[0]; // Blox Fruits
+                const entry = SCRIPTS[0];
                 return safeReply(interaction, {
                     embeds: [buildScriptEmbed(entry)],
                     components: [linkButtons()],
@@ -1794,55 +2156,46 @@ client.on("interactionCreate", async (interaction) => {
                 });
             }
 
-            // /key — send DM with key guide + plan validity days/hours + half-encrypted key ref
             if (interaction.commandName === "key") {
-                const entry = SCRIPTS[0]; // Blox Fruits
+                const entry = SCRIPTS[0];
                 const embed = buildKeyDMEmbed(entry, interaction.user.id);
                 const components = [keyLinkButtons(interaction.user.id)];
 
-                await interaction.deferReply({ ephemeral: true }).catch(() => {});
+                await safeDefer(interaction, { ephemeral: true });
+                const dm = await safeDM(interaction.user, { embeds: [embed], components });
 
-                try {
-                    await interaction.user.send({ embeds: [embed], components });
+                if (dm.ok) {
                     return interaction.editReply({
                         content: "✅ Sent to your **DMs** — includes your key guide, current plan validity (days/hours), half-encrypted key reference, and personal Panda Auth URL.\n*To re-check anytime, come to Discord and search **`validate my key`** or use `/validate`.*",
                     }).catch(() => {});
-                } catch (dmErr) {
-                    console.warn("[Void Hub] Could not DM user on /key:", errMsg(dmErr));
-                    return interaction.editReply({
-                        content: "⚠️ I couldn't DM you (your DMs may be closed). Here is your key guide, validity, and URL instead:",
-                        embeds: [embed],
-                        components,
-                    }).catch(() => {});
                 }
+                return interaction.editReply({
+                    content: "⚠️ I couldn't DM you (your DMs may be closed). Please enable Direct Messages and try `/key` again.",
+                }).catch(() => {});
             }
 
-            // /validate — check key validity & send to DMs
             if (interaction.commandName === "validate") {
                 const providedKey = interaction.options.getString("key") || null;
                 const embed = buildValidationEmbed(interaction.user.id, providedKey);
                 const components = [keyLinkButtons(interaction.user.id)];
 
-                await interaction.deferReply({ ephemeral: true }).catch(() => {});
+                await safeDefer(interaction, { ephemeral: true });
+                const dm = await safeDM(interaction.user, { embeds: [embed], components });
 
-                try {
-                    await interaction.user.send({ embeds: [embed], components });
+                if (dm.ok) {
                     return interaction.editReply({
                         content: "✅ Key validity & remaining days/hours sent to your **DMs**! 📩",
                     }).catch(() => {});
-                } catch (dmErr) {
-                    console.warn("[Void Hub] Could not DM user on /validate:", errMsg(dmErr));
-                    return interaction.editReply({
-                        content: "⚠️ I couldn't DM you (DMs may be closed). Here is your key validity check:",
-                        embeds: [embed],
-                        components,
-                    }).catch(() => {});
                 }
+                return interaction.editReply({
+                    content: "⚠️ I couldn't DM you (DMs may be closed). Please enable Direct Messages and try `/validate` again.",
+                }).catch(() => {});
             }
 
             if (interaction.commandName === "buy") {
                 return safeReply(interaction, { embeds: [buildPlansEmbed()], components: planButtons(), ephemeral: true });
             }
+
             if (interaction.commandName === "payment") {
                 return safeReply(interaction, {
                     embeds: [baseEmbed("🧾 Void Hub · Submit Payment",
@@ -1851,8 +2204,9 @@ client.on("interactionCreate", async (interaction) => {
                     ephemeral: true,
                 });
             }
+
             if (interaction.commandName === "status") {
-                await interaction.deferReply().catch(() => {});
+                await safeDefer(interaction);
                 await refreshHealth();
                 const raw = endpointHealth.raw, panda = endpointHealth.panda;
                 const embed = new EmbedBuilder()
@@ -1867,6 +2221,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
                 return interaction.editReply({ embeds: [embed], components: [linkButtons()] }).catch(() => {});
             }
+
             if (interaction.commandName === "features") {
                 const embed = new EmbedBuilder()
                     .setColor(LIME).setTitle("🍇 Void Hub · Blox Fruits Features")
@@ -1882,6 +2237,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
             }
+
             if (interaction.commandName === "hitfix") {
                 const embed = new EmbedBuilder()
                     .setColor(PANDA).setTitle("⚙ Void Hub · Combat Hit Engine (Simple Explanation)")
@@ -1894,6 +2250,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · Combat Guide` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
             }
+
             if (interaction.commandName === "security") {
                 const embed = new EmbedBuilder()
                     .setColor(KNOX).setTitle("🛡 Void Hub · How We Keep Your Key Safe")
@@ -1907,6 +2264,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · Secured by Knox Security` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
             }
+
             if (interaction.commandName === "credits") {
                 const embed = new EmbedBuilder()
                     .setColor(INK).setTitle("🏆 Void Hub Credits")
@@ -1922,6 +2280,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: "Void Hub · Beyond the Limits" }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
             }
+
             if (interaction.commandName === "website") {
                 const embed = new EmbedBuilder()
                     .setColor(EMBER).setTitle("🌐 Void Hub Official Website")
@@ -1929,6 +2288,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()] });
             }
+
             if (interaction.commandName === "help") {
                 const embed = new EmbedBuilder()
                     .setColor(EMBER).setTitle("🛠 Void Hub · Help Menu")
@@ -1942,8 +2302,8 @@ client.on("interactionCreate", async (interaction) => {
                         "**Support & Community**\n" +
                         "`/ticket` · `/close` · `/suggest` · `/faq` · `/stats` · `/online`\n\n" +
                         "**Admin Only**\n" +
-                        "`/gencode` · `/announce` · `/config` · `/postupdate` · `/tuktuk`\n\n" +
-                        "💬 **Just ask \"where key?\" in chat** — the bot auto-replies with key steps.\n" +
+                        "`/gencode` · `/announce` · `/config` · `/postupdate` · `/tuktuk` · `/bumpreminder`\n\n" +
+                        "💬 **Just ask \"where key?\" / \"kry\" in chat** — the bot DMs your key steps.\n" +
                         "🛡️ **Type \"validate my key\" in chat** — the bot DMs your key validity & remaining days/hours."
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Founder: ${FOUNDER}` }).setTimestamp();
@@ -1978,6 +2338,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · User ID: ${target.id}` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
+
             if (interaction.commandName === "ticket") {
                 const reason = interaction.options.getString("reason") || "No reason provided";
                 const sanitized = interaction.user.username.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 20) || "user";
@@ -2017,17 +2378,19 @@ client.on("interactionCreate", async (interaction) => {
                     return safeReply(interaction, { content: "❌ Could not create ticket. Check my permissions.", ephemeral: true });
                 }
             }
+
             if (interaction.commandName === "close") {
                 const ch = interaction.channel;
                 if (!ch.name.startsWith("ticket-")) return safeReply(interaction, { content: "❌ This is not a ticket channel.", ephemeral: true });
                 const canClose = isAdmin(interaction.member) || ch.permissionsFor?.(interaction.member)?.has?.(PermissionFlagsBits.SendMessages);
                 if (!canClose) return safeReply(interaction, { content: "❌ You can't close this ticket.", ephemeral: true });
                 await safeReply(interaction, { content: "🔒 Closing ticket in 5 seconds..." });
-                setTimeout(() => safeDelete(ch), 5000);
+                setTimeout(() => safeDelete(ch).catch(() => {}), 5000);
                 await logAction(interaction.guild, "🔒 Ticket Closed",
                     `**Channel:** #${ch.name}\n**Closed by:** <@${interaction.user.id}>`, INK);
                 return;
             }
+
             if (interaction.commandName === "trial") {
                 const u = getUser(interaction.user.id);
                 if (u.trialUsed) return safeReply(interaction, { content: "❌ You've already claimed your free trial.", ephemeral: true });
@@ -2052,6 +2415,7 @@ client.on("interactionCreate", async (interaction) => {
                 await logAction(interaction.guild, "🎁 Trial Claimed", `**User:** <@${interaction.user.id}>`, LIME);
                 return safeReply(interaction, { embeds: [embed] });
             }
+
             if (interaction.commandName === "redeem") {
                 const code = (interaction.options.getString("code") || "").toUpperCase().trim();
                 if (!code) return safeReply(interaction, { content: "❌ Please provide a code.", ephemeral: true });
@@ -2082,6 +2446,7 @@ client.on("interactionCreate", async (interaction) => {
                     ephemeral: true,
                 });
             }
+
             if (interaction.commandName === "gencode") {
                 if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
                 const planId = interaction.options.getString("plan");
@@ -2104,6 +2469,7 @@ client.on("interactionCreate", async (interaction) => {
                     ephemeral: true,
                 });
             }
+
             if (interaction.commandName === "suggest") {
                 const content = interaction.options.getString("content");
                 if (!content || content.trim().length === 0) return safeReply(interaction, { content: "❌ Suggestion cannot be empty.", ephemeral: true });
@@ -2124,11 +2490,12 @@ client.on("interactionCreate", async (interaction) => {
                 if (msg) { s.messageId = msg.id; saveDB(); }
                 return safeReply(interaction, { content: `✅ Suggestion posted in <#${ch.id}>.`, ephemeral: true });
             }
+
             if (interaction.commandName === "faq") {
                 const embed = new EmbedBuilder()
                     .setColor(LIME).setTitle("❓ Void Hub · FAQ")
                     .addFields(
-                        { name: "🔑 How do I get a key?", value: "Run `/key`. It sends the guide + URL to your DMs.", inline: false },
+                        { name: "🔑 How do I get a key?", value: "Run `/key` or type `where key` / `kry` in chat — it sends the guide + URL to your DMs.", inline: false },
                         { name: "🛡 How do I validate my key?", value: "Come to Discord and run `/validate` or type `validate my key` in chat — bot DMs your validity & remaining days/hours.", inline: false },
                         { name: "🆓 Is it free?", value: "One-time **free trial** via `/trial` (1 day, 1 slot). Paid plans: Silver ₹10, Gold ₹30, Platinum ₹100. See `/buy`.", inline: false },
                         { name: "⏱ How long do keys last?", value: "Silver 2 days · Gold 7 days · Platinum 21 days. Check `/profile` for your expiry.", inline: false },
@@ -2141,6 +2508,7 @@ client.on("interactionCreate", async (interaction) => {
                     .setFooter({ text: `Void Hub ${VERSION} · FAQ` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed] });
             }
+
             if (interaction.commandName === "stats") {
                 const d = loadDB();
                 const users = Object.values(d.users);
@@ -2155,354 +2523,139 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "🤖 Auto-Replies", value: `${d.stats.autoRepliesSent}`, inline: true },
                         { name: "🎁 Trials", value: `${d.stats.trialClaims}`, inline: true },
                         { name: "🎟 Redeems", value: `${d.stats.redeemsUsed}`, inline: true },
-                        { name: "📡 Scans Posted", value: `${d.stats.scansPosted || 0}`, inline: true },
-                        { name: "📝 Suggestions", value: `${Object.keys(d.suggestions).length}`, inline: true },
-                        { name: "⚡ Commands Run", value: `${Object.values(d.stats.commands).reduce((a, b) => a + b, 0)}`, inline: true },
+                        { name: "📡 Scans Posted", value: `${d.stats.scansPosted}`, inline: true },
+                        { name: "🔔 Bumps Detected", value: `${d.stats.bumpsDetected || 0}`, inline: true },
                     )
                     .setFooter({ text: `Void Hub ${VERSION} · Stats` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed] });
             }
+
             if (interaction.commandName === "history") {
                 const u = getUser(interaction.user.id);
-                if (u.payments.length === 0) return safeReply(interaction, { content: "📭 You have no payments yet. Run `/buy` to see plans.", ephemeral: true });
+                const list = (u.payments || []).slice(-10).reverse();
+                if (list.length === 0) {
+                    return safeReply(interaction, { content: "🧾 You have no payment submissions yet.", ephemeral: true });
+                }
+                const lines = list.map((p) => {
+                    const plan = PLANS[p.planId] || PLANS.silver;
+                    const icon = p.status === "approved" ? "✅" : p.status === "rejected" ? "❌" : "⏳";
+                    return `${icon} \`${p.id}\` · ${plan.name} · \`${p.utr}\` · <t:${Math.floor(p.submittedAt / 1000)}:R>`;
+                });
                 const embed = new EmbedBuilder()
-                    .setColor(EMBER).setTitle("🧾 Your Payment History")
-                    .setDescription(u.payments.slice(-10).reverse().map((p) => {
-                        const plan = PLANS[p.planId] || PLANS.silver;
-                        const emoji = p.status === "approved" ? "✅" : p.status === "rejected" ? "❌" : "⏳";
-                        return `${emoji} **${plan.name}** · ${plan.price} · \`${p.utr}\` · <t:${Math.floor(p.submittedAt / 1000)}:R>`;
-                    }).join("\n"))
-                    .setFooter({ text: `Void Hub ${VERSION} · Showing last ${Math.min(u.payments.length, 10)} of ${u.payments.length}` }).setTimestamp();
+                    .setColor(EMBER).setTitle("🧾 Void Hub · Payment History")
+                    .setDescription(lines.join("\n"))
+                    .setFooter({ text: `Void Hub ${VERSION} · Last 10 payments` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
+
             if (interaction.commandName === "vouch") {
                 const rating = interaction.options.getInteger("rating");
-                const message = interaction.options.getString("message");
-                if (!rating || rating < 1 || rating > 5) return safeReply(interaction, { content: "❌ Rating must be 1–5.", ephemeral: true });
+                const msg = interaction.options.getString("message");
                 const u = getUser(interaction.user.id);
-                const recent = u.vouches.find((v) => Date.now() - v.at < 86400000);
-                if (recent) return safeReply(interaction, { content: "⏳ You can only vouch once per day.", ephemeral: true });
-                u.vouches.push({ rating, message, at: Date.now() });
+                u.vouches.push({ rating, message: msg, at: Date.now() });
                 saveDB();
-                const embed = new EmbedBuilder()
-                    .setColor(rating >= 4 ? KNOX : rating >= 3 ? PANDA : EMBER)
-                    .setTitle("⭐ New Vouch").setDescription(message)
-                    .addFields(
-                        { name: "User", value: `<@${interaction.user.id}>`, inline: true },
-                        { name: "Rating", value: "⭐".repeat(rating) + ` (${rating}/5)`, inline: true },
-                    )
-                    .setFooter({ text: `Void Hub ${VERSION} · Vouch` }).setTimestamp();
-                let posted = false;
                 if (VOUCH_CHANNEL_ID) {
                     const ch = await safeFetchChannel(interaction.guild, VOUCH_CHANNEL_ID);
-                    if (ch) { await safeSend(ch, { embeds: [embed] }); posted = true; }
+                    if (ch) {
+                        const stars = "⭐".repeat(Math.max(1, Math.min(5, rating)));
+                        const embed = new EmbedBuilder()
+                            .setColor(GOLD).setTitle("🌟 New Vouch")
+                            .setDescription(`> ${msg}`)
+                            .addFields(
+                                { name: "User", value: `<@${interaction.user.id}>`, inline: true },
+                                { name: "Rating", value: `${stars} (${rating}/5)`, inline: true },
+                            )
+                            .setFooter({ text: `Void Hub ${VERSION} · Vouch` }).setTimestamp();
+                        await safeSend(ch, { embeds: [embed] });
+                    }
                 }
-                return safeReply(interaction, { content: posted ? "✅ Vouch posted!" : "✅ Vouch saved (no vouch channel configured).", ephemeral: true });
+                return safeReply(interaction, { content: "✅ Thank you for your vouch!", ephemeral: true });
             }
+
             if (interaction.commandName === "announce") {
                 if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
-                const message = interaction.options.getString("message");
-                const ping = interaction.options.getBoolean("ping_everyone") || false;
-                if (!ANNOUNCE_CHANNEL_ID) return safeReply(interaction, { content: "❌ No announce channel configured.", ephemeral: true });
-                const ch = await safeFetchChannel(interaction.guild, ANNOUNCE_CHANNEL_ID);
-                if (!ch) return safeReply(interaction, { content: "❌ Announce channel not found.", ephemeral: true });
+                const msg = interaction.options.getString("message");
+                const pingEveryone = interaction.options.getBoolean("ping_everyone") || false;
+                let ch = interaction.channel;
+                if (ANNOUNCE_CHANNEL_ID) {
+                    const found = await safeFetchChannel(interaction.guild, ANNOUNCE_CHANNEL_ID);
+                    if (found) ch = found;
+                }
                 const embed = new EmbedBuilder()
                     .setColor(EMBER).setTitle("📢 Void Hub Announcement")
-                    .setDescription(message)
-                    .setFooter({ text: `Void Hub ${VERSION} · ${FOUNDER}` }).setTimestamp();
-                await safeSend(ch, { content: ping ? "@everyone" : undefined, embeds: [embed] });
-                return safeReply(interaction, { content: `✅ Announcement sent to <#${ch.id}>.`, ephemeral: true });
+                    .setDescription(msg)
+                    .setFooter({ text: `Void Hub ${VERSION} · Announcement` }).setTimestamp();
+                await safeSend(ch, {
+                    content: pingEveryone ? "@everyone" : undefined,
+                    embeds: [embed],
+                    allowedMentions: { parse: pingEveryone ? ["everyone"] : [] },
+                });
+                return safeReply(interaction, { content: `✅ Announcement posted in <#${ch.id}>.`, ephemeral: true });
             }
+
             if (interaction.commandName === "ping") {
-                return safeReply(interaction, { content: `🏓 Pong! Latency: ${client.ws.ping}ms` });
+                const ws = Math.round(client.ws.ping);
+                const t0 = Date.now();
+                await safeDefer(interaction);
+                const rt = Date.now() - t0;
+                return interaction.editReply({ content: `🏓 Pong!\n**Gateway:** \`${ws}ms\`\n**Roundtrip:** \`${rt}ms\`` }).catch(() => {});
             }
+
             if (interaction.commandName === "config") {
                 if (!isAdmin(interaction.member)) return safeReply(interaction, { content: "❌ Admin only.", ephemeral: true });
-                const fmt = (id, type = "channel") => {
-                    if (!id) return "❌ Not set";
-                    return type === "role" ? `<@&${id}>` : `<#${id}>`;
-                };
+                const d = loadDB();
+                const bumpCh = d.bumpConfig?.[interaction.guild.id]?.channelId || BUMP_REMINDER_CHANNEL_ID || "not set";
                 const embed = new EmbedBuilder()
-                    .setColor(INK).setTitle("⚙ Void Hub · Configuration")
+                    .setColor(INK).setTitle("⚙️ Void Hub · Configuration")
                     .addFields(
                         { name: "Version", value: VERSION, inline: true },
-                        { name: "Developer", value: FOUNDER, inline: true },
-                        { name: "Server Manager", value: MANAGER, inline: true },
-                        { name: "Status Channel", value: fmt(STATUS_CHANNEL_ID), inline: true },
-                        { name: "Scanner Channel", value: fmt(SCAN_CHANNEL_ID), inline: true },
-                        { name: "Update Log Channel", value: fmt(UPDATE_LOG_CHANNEL_ID), inline: true },
-                        { name: "Payment Channel", value: fmt(PAYMENT_CHANNEL_ID), inline: true },
-                        { name: "Admin Role", value: ADMIN_ROLE_ID ? fmt(ADMIN_ROLE_ID, "role") : "❌ Not set", inline: true },
-                        { name: "Ticket Category", value: fmt(TICKET_CATEGORY_ID), inline: true },
-                        { name: "Log Channel", value: fmt(LOG_CHANNEL_ID), inline: true },
-                        { name: "Announce Channel", value: fmt(ANNOUNCE_CHANNEL_ID), inline: true },
-                        { name: "Vouch Channel", value: fmt(VOUCH_CHANNEL_ID), inline: true },
-                        { name: "Suggestion Channel", value: fmt(SUGGESTION_CHANNEL_ID), inline: true },
-                        { name: "Buyer Role", value: BUYER_ROLE_ID ? fmt(BUYER_ROLE_ID, "role") : "❌ Not set", inline: true },
-                        { name: "Trial Role", value: TRIAL_ROLE_ID ? fmt(TRIAL_ROLE_ID, "role") : "❌ Not set", inline: true },
-                        { name: "Scanner API URL", value: SCANNER_API_URL || "❌ Not set", inline: true },
-                        { name: "Panda Service ID", value: `\`${PANDA_SERVICE_ID}\``, inline: true },
-                        { name: "Update Log Author", value: `@${UPDATE_AUTHOR_TAG}`, inline: true },
-                        { name: "Components V2", value: V2 ? "✅ Enabled" : "⚠️ Fallback embeds", inline: true },
+                        { name: "Guild Scope", value: GUILD_ID ? `\`${GUILD_ID}\`` : "Global", inline: true },
+                        { name: "Components V2", value: V2 ? "Enabled" : "Fallback embeds", inline: true },
+                        { name: "Payment Channel", value: PAYMENT_CHANNEL_ID ? `<#${PAYMENT_CHANNEL_ID}>` : "not set", inline: true },
+                        { name: "Log Channel", value: LOG_CHANNEL_ID ? `<#${LOG_CHANNEL_ID}>` : "not set", inline: true },
+                        { name: "Scan Channel", value: `<#${SCAN_CHANNEL_ID}>`, inline: true },
+                        { name: "Bump Reminder Channel", value: /^\d+$/.test(String(bumpCh)) ? `<#${bumpCh}>` : String(bumpCh), inline: true },
+                        { name: "Bump Role", value: BUMP_ROLE_ID ? `<@&${BUMP_ROLE_ID}>` : "not set", inline: true },
+                        { name: "HTTP Webhook", value: `Port \`${HTTP_PORT}\``, inline: true },
                     )
-                    .setFooter({ text: `Void Hub ${VERSION} · Config` }).setTimestamp();
+                    .setFooter({ text: `Void Hub ${VERSION} · Admin Config` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
+
             if (interaction.commandName === "online") {
-                const embed = new EmbedBuilder()
-                    .setColor(LIME).setTitle("🟢 Void Hub · Tracked Users Status")
-                    .setDescription("Live online status of the developer and server manager.");
+                const lines = [];
                 for (const [role, cfg] of Object.entries(ONLINE_TRACKER)) {
-                    let userId = cfg.id;
-                    let label = cfg.username;
-                    if (!userId) {
-                        for (const guild of client.guilds.cache.values()) {
-                            const m = guild.members.cache.find((x) => (x.user.username || "").toLowerCase() === cfg.username);
-                            if (m) { userId = m.user.id; label = m.user.username; break; }
-                        }
-                    }
-                    const status = userId ? (lastStatus.get(userId) || "unknown") : "unknown";
-                    const statusEmoji = status === "online" ? "🟢" : status === "idle" ? "🌙" : status === "dnd" ? "🔴" : "⚫";
-                    const roleLabel = role === "developer" ? "👑 Developer" : "🛡 Server Manager";
-                    embed.addFields({
-                        name: roleLabel,
-                        value: userId ? `${statusEmoji} ${label} — **${status}**` : `❓ Could not find user in any mutual server (username: \`${cfg.username}\`)`,
-                        inline: false,
-                    });
+                    const st = lastStatus.get(cfg.id) || "unknown";
+                    lines.push(`**${role === "developer" ? "👑 Developer" : "🛡 Manager"}** (\`${cfg.username}\`): \`${st}\``);
                 }
-                embed.setFooter({ text: `Void Hub ${VERSION} · Presence` }).setTimestamp();
+                const embed = new EmbedBuilder()
+                    .setColor(KNOX).setTitle("🟢 Void Hub · Staff Presence")
+                    .setDescription(lines.join("\n"))
+                    .setFooter({ text: `Void Hub ${VERSION} · Presence` }).setTimestamp();
                 return safeReply(interaction, { embeds: [embed], ephemeral: true });
             }
-        }
 
-        // ── Select menu from /payment → modal ──
-        if (interaction.isStringSelectMenu() && interaction.customId === "pick_payment_plan") {
-            const plan = PLANS[interaction.values[0]];
-            if (!plan) return safeReply(interaction, { content: "❌ Unknown plan.", ephemeral: true });
-            return interaction.showModal(buildPaymentModal(plan));
-        }
-
-        // ── Payment modal submission ──
-        if (interaction.isModalSubmit() && interaction.customId.startsWith("payment_modal:")) {
-            const planId = interaction.customId.split(":")[1];
-            const plan = PLANS[planId] || PLANS.silver;
-            const utr = interaction.fields.getTextInputValue("utr");
-            const roblox = interaction.fields.getTextInputValue("roblox") || "None";
-            if (!utr || utr.trim().length < 3) {
-                return safeReply(interaction, { content: "❌ Please provide a valid UTR / Transaction ID.", ephemeral: true });
-            }
-
-            const paymentId = `P-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const payment = {
-                id: paymentId,
-                userId: interaction.user.id,
-                username: interaction.user.tag,
-                planId: plan.id,
-                utr: utr.trim(),
-                roblox,
-                status: "pending",
-                submittedAt: Date.now(),
-                reviewedAt: null, reviewedBy: null,
-            };
-            getUser(interaction.user.id).payments.push(payment);
-            saveDB();
-            bumpStat("paymentsSubmitted");
-
-            const embed = buildPaymentEmbed(payment);
-            let sentToVerify = false;
-
-            if (PAYMENT_CHANNEL_ID) {
-                const ch = await safeFetchChannel(interaction.guild, PAYMENT_CHANNEL_ID);
-                if (ch) {
-                    const row = new ActionRowBuilder().addComponents(
-                        new ButtonBuilder().setCustomId(`pay_action:approve:${paymentId}`).setLabel("Approve").setEmoji("✅").setStyle(ButtonStyle.Success),
-                        new ButtonBuilder().setCustomId(`pay_action:reject:${paymentId}`).setLabel("Reject").setEmoji("❌").setStyle(ButtonStyle.Danger),
-                    );
-                    const sent = await safeSend(ch, { embeds: [embed], components: [row] });
-                    if (sent) sentToVerify = true;
-                }
-            }
-            if (!sentToVerify) {
-                const verifyChannel = interaction.guild.channels.cache.find((c) => c.name === "payment-verify" && c.isTextBased());
-                if (verifyChannel) {
-                    const row = new ActionRowBuilder().addComponents(
-                        new ButtonBuilder().setCustomId(`pay_action:approve:${paymentId}`).setLabel("Approve").setEmoji("✅").setStyle(ButtonStyle.Success),
-                        new ButtonBuilder().setCustomId(`pay_action:reject:${paymentId}`).setLabel("Reject").setEmoji("❌").setStyle(ButtonStyle.Danger),
-                    );
-                    const sent = await safeSend(verifyChannel, { embeds: [embed], components: [row] });
-                    if (sent) sentToVerify = true;
-                }
-            }
-
-            return safeReply(interaction, {
-                content:
-                    `✅ **${plan.name} payment submitted!**\n` +
-                    `**Plan:** ${plan.name} · ${plan.price} · ${plan.duration} · ${plan.accounts}\n` +
-                    `**UTR:** \`${utr}\`\n` +
-                    `**Payment ID:** \`${paymentId}\`\n` +
-                    (sentToVerify
-                        ? "Your submission was sent to **#payment-verify**. Admin will approve shortly."
-                        : `Could not auto-post. Please paste this UTR in a ticket at ${DISCORD_INVITE}`),
-                ephemeral: true,
-            });
-        }
-
-        // ── Legacy script/key select menus (kept for old messages) ──
-        if (interaction.isStringSelectMenu()) {
-            const entry = byValue[interaction.values[0]];
-            if (!entry) return safeReply(interaction, { content: "❌ Unknown selection.", ephemeral: true });
-
-            if (interaction.customId === "pick_script") {
-                return safeReply(interaction, {
-                    embeds: [buildScriptEmbed(entry)],
-                    components: [linkButtons()],
-                    ephemeral: true,
-                });
-            }
-            if (interaction.customId === "pick_key") {
-                const embed = buildKeyDMEmbed(entry, interaction.user.id);
-                const components = [keyLinkButtons(interaction.user.id)];
-                try {
-                    await interaction.user.send({ embeds: [embed], components });
-                    return safeReply(interaction, { content: "✅ Sent to your **DMs**!", ephemeral: true });
-                } catch {
-                    return safeReply(interaction, { embeds: [embed], components, ephemeral: true });
-                }
-            }
+            return safeReply(interaction, { content: "❌ Unknown command.", ephemeral: true });
         }
     } catch (e) {
-        console.error("[Void Hub] interaction error:", errMsg(e));
+        console.error("[Void Hub] interactionCreate failed:", errMsg(e));
         try {
-            if (interaction.isRepliable()) {
-                const payload = { content: `❌ Something broke: ${errMsg(e)}`, ephemeral: true };
-                if (interaction.replied || interaction.deferred) await interaction.followUp(payload);
-                else await interaction.reply(payload);
+            if (interaction?.isRepliable?.() && !interaction.replied && !interaction.deferred) {
+                await interaction.reply({ content: `⚠️ Error: ${errMsg(e)}`, ephemeral: true });
             }
-        } catch { /* swallow */ }
+        } catch { /* ignore */ }
     }
 });
-
-// ─────────────────────────────────────────────────────────────
-//  HTTP SERVER (Health + Real-Time TukTuk Scan Ingestion)
-// ─────────────────────────────────────────────────────────────
-function readJsonBody(req, limit = 100000) {
-    return new Promise((resolve, reject) => {
-        let body = "";
-        req.on("data", (chunk) => {
-            body += chunk;
-            if (body.length > limit) {
-                reject(new Error("Body too large"));
-                req.destroy();
-            }
-        });
-        req.on("end", () => {
-            if (!body) return resolve({});
-            try { resolve(JSON.parse(body)); }
-            catch { reject(new Error("Invalid JSON")); }
-        });
-        req.on("error", reject);
-    });
-}
-
-const httpPort = process.env.PORT || 8080;
-try {
-    http.createServer(async (req, res) => {
-        const url = (req.url || "/").split("?")[0];
-
-        if (req.method === "GET") {
-            res.writeHead(200, { "Content-Type": "text/plain" });
-            res.end(`Void Hub bot alive · ${VERSION} · Scanner ${SCAN_CHANNEL_ID}`);
-            return;
-        }
-
-        if (req.method === "POST" && (url === "/tuktuk" || url === "/api/scan" || url === "/webhook/event" || url === "/event")) {
-            try {
-                const body = await readJsonBody(req);
-
-                const suppliedSecret =
-                    req.headers["x-scan-secret"] ||
-                    (req.headers["authorization"] || "").replace(/^Bearer\s+/i, "") ||
-                    (body && body.secret);
-
-                if (SCAN_SECRET && suppliedSecret !== SCAN_SECRET) {
-                    res.writeHead(401, { "Content-Type": "application/json" });
-                    res.end(JSON.stringify({ ok: false, error: "unauthorized" }));
-                    return;
-                }
-
-                const result = await postTuktukScan(body, {
-                    channelId: body.channelId || SCAN_CHANNEL_ID,
-                    force: !!body.force,
-                });
-                res.writeHead(result.ok ? 200 : 500, { "Content-Type": "application/json" });
-                res.end(JSON.stringify(result));
-            } catch (e) {
-                res.writeHead(400, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ ok: false, error: errMsg(e) }));
-            }
-            return;
-        }
-
-        res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: false, error: "not_found" }));
-    }).listen(httpPort, "0.0.0.0", () => {
-        console.log(`[Void Hub] HTTP server on port ${httpPort} (POST /tuktuk for live scans)`);
-    });
-} catch (e) {
-    console.error("[Void Hub] HTTP server failed:", errMsg(e));
-}
-
-// ─────────────────────────────────────────────────────────────
-//  KEEP-ALIVE PINGER (Render free tier)
-// ─────────────────────────────────────────────────────────────
-if (process.env.RENDER_EXTERNAL_URL) {
-    setInterval(() => {
-        fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {});
-    }, 14 * 60 * 1000);
-    console.log(`[Void Hub] Keep-alive pinger started for ${process.env.RENDER_EXTERNAL_URL}`);
-}
-
-// ─────────────────────────────────────────────────────────────
-//  SHUTDOWN + GLOBAL ERROR HANDLERS
-// ─────────────────────────────────────────────────────────────
-function gracefulShutdown(signal) {
-    try {
-        console.log(`[Void Hub] ${signal} received, saving DB and disconnecting...`);
-        saveDBNow();
-        client.destroy();
-    } catch (e) {
-        console.error("[Void Hub] shutdown error:", errMsg(e));
-    } finally {
-        process.exit(0);
-    }
-}
-process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
-process.on("SIGINT", () => gracefulShutdown("SIGINT"));
-
-process.on("unhandledRejection", (err) => {
-    console.error("[Void Hub] Unhandled rejection:", errMsg(err), err?.stack || "");
-});
-
-process.on("uncaughtException", (err) => {
-    console.error("[Void Hub] Uncaught exception:", errMsg(err), err?.stack || "");
-});
-
-// ─────────────────────────────────────────────────────────────
-//  ENV VALIDATION (fail fast with a helpful message)
-// ─────────────────────────────────────────────────────────────
-if (!TOKEN) {
-    console.error("[Void Hub] ❌ TOKEN is missing. Add TOKEN=your_bot_token to .env");
-    process.exit(1);
-}
-if (!CLIENT_ID) {
-    console.error("[Void Hub] ❌ CLIENT_ID is missing. Add CLIENT_ID=your_application_id to .env");
-    process.exit(1);
-}
 
 // ─────────────────────────────────────────────────────────────
 //  LOGIN
 // ─────────────────────────────────────────────────────────────
+if (!TOKEN) {
+    console.error("[Void Hub] ❌ TOKEN is missing in .env — cannot start.");
+    process.exit(1);
+}
+
 client.login(TOKEN).catch((e) => {
-    console.error("[Void Hub] login failed:", errMsg(e));
+    console.error("[Void Hub] ❌ Login failed:", errMsg(e));
     process.exit(1);
 });

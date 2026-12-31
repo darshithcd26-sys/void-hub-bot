@@ -1,8 +1,9 @@
-// index.js — Void Hub Discord Bot · Beyond the Limits · v2.1.0
+// index.js — Void Hub Discord Bot · Beyond the Limits · v2.1.1
 // Includes:
 //   • Animated Update Log card (@reily_doodles, new banner/icon)
 //   • Real-time TukTuk / Prehistoric Island Scanner embeds → channel 1587514156175851561
 //   • HTTP webhook (/tuktuk, /api/scan) + optional SCANNER_API_URL poller
+//   • Per-user Panda Auth key links (?hwid=<discord_id>) — stable per Discord account
 //   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
 //     suggestions, presence alerts, anti-scam, atomic DB, verbose command registration.
 require("dotenv").config();
@@ -88,7 +89,7 @@ const GOLD = 0xFFD700;
 const PLATINUM = 0x67E8F9;
 const SCAN_ORANGE = 0xF97316; // orange accent from TukTuk screenshot
 
-const VERSION = "v2.1.0";
+const VERSION = "v2.1.1";
 const FOUNDER = "riely_doodle";
 const MANAGER = "xravan7180";
 const DISCORD_INVITE = "https://discord.gg/EhMmF5Yafe";
@@ -96,6 +97,18 @@ const WEBSITE_URL = "https://darshithcd26-sys.github.io/reily_doodles.github.io/
 const RAW_URL = "https://raw.githubusercontent.com/darshithcd26-sys/VOID-HUB/refs/heads/main/MAIN";
 const PANDA_LIB_URL = "https://secure.pandauth.com/pv4/lib";
 const PANDA_FALLBACK_URL = "https://ads.pandauth.com/getkey/voidhubofficiallimited";
+
+// ── Per-user Panda Auth key links ──
+const PANDA_SERVICE_ID = "voidhubofficiallimited";
+const PANDA_KEY_BASE   = "https://ads.pandauth.com/getkey";
+
+// Build a stable, per-user key URL (linked to Discord ID as HWID).
+// Change `getUserKeyUrl` to remove `?hwid=` if Panda Auth rejects the key
+// due to an HWID mismatch with the Roblox executor.
+function getUserKeyUrl(discordId) {
+    if (!discordId) return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}`;
+    return `${PANDA_KEY_BASE}/${PANDA_SERVICE_ID}?hwid=${encodeURIComponent(discordId)}`;
+}
 
 const UPI_ID = "9535390468@fam";
 
@@ -122,6 +135,7 @@ const LATEST_UPDATE = {
             items: [
                 "Webhook Fruit Notify (stable)",
                 "Api Browser (stable)",
+                "Per-user Panda Auth key links",
             ],
         },
     ],
@@ -182,7 +196,7 @@ const PLANS = {
 };
 
 const SCRIPTS = [
-    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.1.0" },
+    { label: "Blox Fruits", value: "blox_fruits", emoji: "🍇", desc: "Void Hub · Blox Fruits · v2.1.1" },
 ];
 const byValue = Object.fromEntries(SCRIPTS.map((s) => [s.value, s]));
 
@@ -753,6 +767,15 @@ function linkButtons() {
     );
 }
 
+// Per-user key link button row
+function keyLinkButtons(userId) {
+    return new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setLabel("Get My Key").setEmoji("🔑").setStyle(ButtonStyle.Link).setURL(getUserKeyUrl(userId)),
+        new ButtonBuilder().setLabel("Website").setEmoji("🌐").setStyle(ButtonStyle.Link).setURL(WEBSITE_URL),
+        new ButtonBuilder().setLabel("Join Discord").setEmoji("💬").setStyle(ButtonStyle.Link).setURL(DISCORD_INVITE),
+    );
+}
+
 function planButtons() {
     return [
         new ActionRowBuilder().addComponents(
@@ -867,7 +890,9 @@ function suggestionButtons(s) {
     )];
 }
 
-function buildKeyGuideEmbed(entry) {
+// Per-user key guide (now includes the user's personal Panda Auth link)
+function buildKeyGuideEmbed(entry, userId) {
+    const personalUrl = getUserKeyUrl(userId);
     return new EmbedBuilder()
         .setColor(KNOX)
         .setTitle(`${entry.emoji} ${entry.label} · How to Get Your Key (Super Simple)`)
@@ -883,6 +908,13 @@ function buildKeyGuideEmbed(entry) {
             "Done! Your key is now linked to your device and Void Hub will unlock."
         )
         .addFields(
+            {
+                name: "🎁 Your Personal Key Link",
+                value: userId
+                    ? `[Click here to get your key](${personalUrl})\nThis link is tied to **your Discord account** — don't share it.`
+                    : `[Click here to get your key](${personalUrl})`,
+                inline: false,
+            },
             { name: "🤔 What is Panda Auth?", value: "Panda Auth is the official key website. It proves you're a real person and stops fake copies of Void Hub from spreading.", inline: false },
             { name: "🔒 What is Knox Security?", value: "Knox Security locks your key to your device (called HWID). This stops other people from stealing or sharing your key.", inline: false },
             { name: "⏱ How long does my key last?", value: "Free Panda Auth keys are short-lived. For **2–21 days** of access + multiple device slots, check `/buy` for Silver (₹10), Gold (₹30), or Platinum (₹100).", inline: false },
@@ -1170,6 +1202,7 @@ client.once("ready", async () => {
     console.log(`[Void Hub] Components V2: ${V2 ? "ENABLED" : "fallback embeds"}`);
     console.log(`[Void Hub] Update log author: @${UPDATE_AUTHOR_TAG}`);
     console.log(`[Void Hub] Plans: Silver ₹10 · Gold ₹30 · Platinum ₹100`);
+    console.log(`[Void Hub] Panda Auth service: ${PANDA_SERVICE_ID} (per-user ?hwid= links)`);
     console.log("─".repeat(60));
 
     try {
@@ -1284,10 +1317,13 @@ client.on("messageCreate", async (message) => {
         autoReplyCooldowns.set(message.author.id, now);
         bumpStat("autoRepliesSent");
 
+        const personalUrl = getUserKeyUrl(message.author.id);
         const keyEmbed = new EmbedBuilder()
             .setColor(EMBER).setTitle("🔑 How to Get Your Void Hub Key")
             .setDescription(
                 "**Super simple — 4 steps!**\n\n" +
+                `**[→ Click here for your personal key link](${personalUrl})**\n` +
+                "This link is tied to **your Discord account**.\n\n" +
                 "**1.** Copy the script from `/script` and run it in your executor.\n" +
                 "**2.** A **Panda Auth** page opens in your browser — click **Get Key**.\n" +
                 "**3.** Complete the quick verification, then copy the key shown.\n" +
@@ -1296,7 +1332,11 @@ client.on("messageCreate", async (message) => {
             )
             .setFooter({ text: `VOID HUB HELPER • Auto-Support • ${VERSION}` });
         try {
-            await message.reply({ embeds: [keyEmbed], allowedMentions: { repliedUser: true } });
+            await message.reply({
+                embeds: [keyEmbed],
+                components: [keyLinkButtons(message.author.id)],
+                allowedMentions: { repliedUser: true },
+            });
         } catch (e) { console.error("[Void Hub] auto-reply failed:", errMsg(e)); }
     } catch (e) {
         console.error("[Void Hub] messageCreate failed:", errMsg(e));
@@ -1952,6 +1992,7 @@ client.on("interactionCreate", async (interaction) => {
                         { name: "Buyer Role", value: BUYER_ROLE_ID ? fmt(BUYER_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Trial Role", value: TRIAL_ROLE_ID ? fmt(TRIAL_ROLE_ID, "role") : "❌ Not set", inline: true },
                         { name: "Scanner API URL", value: SCANNER_API_URL || "❌ Not set", inline: true },
+                        { name: "Panda Service ID", value: `\`${PANDA_SERVICE_ID}\``, inline: true },
                         { name: "Update Log Author", value: `@${UPDATE_AUTHOR_TAG}`, inline: true },
                         { name: "Components V2", value: V2 ? "✅ Enabled" : "⚠️ Fallback embeds", inline: true },
                     )
@@ -2077,7 +2118,11 @@ client.on("interactionCreate", async (interaction) => {
                 return safeReply(interaction, { embeds: [embed], components: [linkButtons()], ephemeral: true });
             }
             if (interaction.customId === "pick_key") {
-                return safeReply(interaction, { embeds: [buildKeyGuideEmbed(entry)], components: [linkButtons()], ephemeral: true });
+                return safeReply(interaction, {
+                    embeds: [buildKeyGuideEmbed(entry, interaction.user.id)],
+                    components: [keyLinkButtons(interaction.user.id)],
+                    ephemeral: true,
+                });
             }
         }
     } catch (e) {
@@ -2129,8 +2174,7 @@ try {
             try {
                 const body = await readJsonBody(req);
 
-                // FIX: Secret is now REQUIRED when SCAN_SECRET is set — previously a
-                // missing body.secret bypassed auth entirely. Accepts header OR body.
+                // Secret is REQUIRED when SCAN_SECRET is set. Accepts header OR body.
                 const suppliedSecret =
                     req.headers["x-scan-secret"] ||
                     (req.headers["authorization"] || "").replace(/^Bearer\s+/i, "") ||

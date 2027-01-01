@@ -10,6 +10,7 @@
 //   • Per-guild Disboard 2-hour bump reminder (persisted, restored on restart)
 //   • All original Void Hub features: keys, plans, payments, tickets, trials, redeem,
 //     suggestions, presence alerts, anti-scam, atomic DB, verbose command registration.
+//   • KEEP-ALIVE: binds 0.0.0.0 before login, self-pings /health, reconnects gateway.
 
 require("dotenv").config();
 const http = require("http");
@@ -36,13 +37,18 @@ const {
 } = require("discord.js");
 
 // ─────────────────────────────────────────────────────────────
-//  GLOBAL PROCESS EXCEPTION HANDLERS
+//  GLOBAL PROCESS EXCEPTION HANDLERS  (never exit on error)
 // ─────────────────────────────────────────────────────────────
 process.on("unhandledRejection", (reason) => {
     console.error("[Void Hub] Unhandled Rejection:", errMsg(reason));
+    // Intentionally do NOT exit — keep the bot alive.
 });
 process.on("uncaughtException", (err) => {
     console.error("[Void Hub] Uncaught Exception:", errMsg(err));
+    // Intentionally do NOT exit — keep the bot alive.
+});
+process.on("warning", (w) => {
+    console.warn("[Void Hub] Node warning:", w?.name, w?.message);
 });
 
 // ─────────────────────────────────────────────────────────────
@@ -86,6 +92,13 @@ const SCAN_SECRET = process.env.SCAN_SECRET || "voidhub";
 const SCANNER_API_URL = process.env.SCANNER_API_URL || null;
 const UPDATE_LOG_CHANNEL_ID = process.env.UPDATE_LOG_CHANNEL_ID || null;
 const HTTP_PORT = Number(process.env.PORT || 3000);
+
+// ── Keep-alive ──
+const KEEPALIVE_URL =
+    process.env.RENDER_EXTERNAL_URL ||
+    process.env.KEEPALIVE_URL ||
+    process.env.PUBLIC_URL ||
+    null;
 
 // ── Disboard Bump Reminder ──
 const DISBOARD_BOT_ID = "302050872383242240";
@@ -906,8 +919,15 @@ function startHttpServer() {
             const urlObj = new URL(req.url, `http://${req.headers.host || "localhost"}`);
             const pathname = urlObj.pathname;
 
-            if (req.method === "GET" && pathname === "/health") {
-                return sendJson(200, { ok: true, version: VERSION, uptime: process.uptime() });
+            // ── Health / keep-alive routes ──
+            if (req.method === "GET" && (pathname === "/health" || pathname === "/" || pathname === "/ping")) {
+                return sendJson(200, {
+                    ok: true,
+                    version: VERSION,
+                    uptime: process.uptime(),
+                    bot: client?.isReady?.() ? "online" : "connecting",
+                    ts: Date.now(),
+                });
             }
 
             // ── Key Created Webhook: Panda Auth / external generator posts created key ──
@@ -1012,8 +1032,9 @@ function startHttpServer() {
         console.error("[Void Hub] HTTP server listen error:", errMsg(e));
     });
 
-    httpServer.listen(HTTP_PORT, () => {
-        console.log(`[Void Hub] HTTP webhook listening on port ${HTTP_PORT}`);
+    // Bind to 0.0.0.0 so Render / any PaaS can route traffic to us.
+    httpServer.listen(HTTP_PORT, "0.0.0.0", () => {
+        console.log(`[Void Hub] HTTP webhook listening on 0.0.0.0:${HTTP_PORT}`);
     });
 }
 
@@ -1161,8 +1182,31 @@ const client = new Client({
 client.on("error", (e) => console.error("[Void Hub] Client error:", errMsg(e)));
 client.on("warn", (w) => console.warn("[Void Hub] Client warn:", w));
 client.on("shardError", (e) => console.error("[Void Hub] Shard error:", errMsg(e)));
-client.on("shardDisconnect", (e, id) => console.warn(`[Void Hub] Shard ${id} disconnected:`, errMsg(e)));
-client.on("shardReconnecting", (id) => console.log(`[Void Hub] Shard ${id} reconnecting...`));
+
+// ── Gateway reconnect watchdog ──
+let reconnectTimer = null;
+function armReconnectWatchdog(reason) {
+    if (!TOKEN) return;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+        if (client.isReady?.()) return;
+        console.warn(`[Void Hub] reconnect watchdog firing (${reason}) — re-logging in…`);
+        client.login(TOKEN).catch((e) => console.error("[Void Hub] watchdog login failed:", errMsg(e)));
+    }, 30_000);
+}
+client.on("shardDisconnect", (_e, id) => {
+    console.warn(`[Void Hub] Shard ${id} disconnected — arming watchdog`);
+    armReconnectWatchdog("shardDisconnect");
+});
+client.on("shardReconnecting", (id) => {
+    console.log(`[Void Hub] Shard ${id} reconnecting...`);
+    armReconnectWatchdog("shardReconnecting");
+});
+client.on("shardResume", (id) => {
+    console.log(`[Void Hub] Shard ${id} resumed`);
+    clearTimeout(reconnectTimer);
+});
+client.on("shardReady", () => clearTimeout(reconnectTimer));
 
 const cooldowns = new Map();
 const COOLDOWN_MS = 3000;
@@ -1828,6 +1872,7 @@ client.once("clientReady", async () => {
         console.error("[Void Hub] DB/bump init failed:", errMsg(e));
     }
 
+    // httpServer is already running (started at boot). Idempotent call for safety.
     startHttpServer();
 
     await sendStartupHeartbeat();
@@ -2423,12 +2468,51 @@ client.on("interactionCreate", async (interaction) => {
 });
 
 // ─────────────────────────────────────────────────────────────
-//  LOGIN
+//  BOOT: bind HTTP port FIRST (Render requires this within ~30s),
+//  THEN log in to Discord. Also arm keep-alive + reconnect watchdog.
 // ─────────────────────────────────────────────────────────────
+startHttpServer();
+
 if (!TOKEN) {
     console.error("[Void Hub] ❌ TOKEN missing in environment. Set TOKEN in .env");
+    // Keep the process alive so Render doesn't kill the service.
+    setInterval(() => console.log("[Void Hub] waiting for TOKEN…"), 60_000);
 } else {
     client.login(TOKEN).catch((e) => {
         console.error("[Void Hub] ❌ Login failed:", errMsg(e));
+        // Retry login every 30s forever (never exit)
+        const retry = setInterval(() => {
+            if (client.isReady?.()) { clearInterval(retry); return; }
+            console.log("[Void Hub] retrying login…");
+            client.login(TOKEN).catch((err) => console.error("[Void Hub] retry failed:", errMsg(err)));
+        }, 30_000);
     });
 }
+
+// Keep-alive self-ping every 4 minutes (works while the process is awake;
+// pair with an external uptime monitor — see notes below).
+if (KEEPALIVE_URL) {
+    const target = KEEPALIVE_URL.replace(/\/$/, "") + "/health";
+    console.log(`[Void Hub] keep-alive target: ${target}`);
+    setInterval(async () => {
+        try {
+            const res = await fetchWithTimeout(target, { method: "GET" }, 10_000);
+            console.log(`[Void Hub] keep-alive ping → ${res.status}`);
+        } catch (e) {
+            console.warn("[Void Hub] keep-alive ping failed:", errMsg(e));
+        }
+    }, 4 * 60 * 1000);
+} else {
+    console.warn("[Void Hub] KEEPALIVE_URL not set — set RENDER_EXTERNAL_URL or KEEPALIVE_URL so the bot self-pings.");
+}
+
+// Graceful shutdown so Render deploys don't leave zombie sockets.
+function shutdown(signal) {
+    console.log(`[Void Hub] ${signal} received — shutting down…`);
+    try { clearTimeout(saveTimer); saveDBNow(); } catch {}
+    try { httpServer?.close(); } catch {}
+    try { client.destroy(); } catch {}
+    process.exit(0);
+}
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT",  () => shutdown("SIGINT"));
